@@ -18,5 +18,17 @@
     "api/index.ts": {
       "maxDuration": 30
     }
-  }
+  },
+  "outputDirectory": "public",
+  "headers": [
+    {
+      "source": "/:path*",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    }
+  ]
 }

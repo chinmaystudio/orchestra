@@ -9,7 +9,7 @@ From the workspace root, install the frozen lockfile, start the private developm
 - `corepack pnpm --filter @orchestra/api dev`: runs the loopback-only origin on 127.0.0.1:3000 (override PORT). It remains gateway-protected on localhost.
 - `corepack pnpm --filter @orchestra/api typecheck` and `corepack pnpm --filter @orchestra/api test`: strict TypeScript + local request/session/config boundary checks. These use injected test doubles for external authentication, SQL and queue state unless the separate integration harness runs.
 - Run the independent QA harness in the root README for real PostgreSQL, Redis, edge and browser tests. Injected password identities are **not** proof of live Supabase Auth or a physical passkey ceremony.
-- Vercel project root: apps/api, Node runtime. See vercel.json. Runtime handler: api/index.ts. Normal credentials are submitted to the Worker at POST /api/v1/auth/login; no external OAuth callback is registered.
+- Vercel project root: apps/api, Framework Preset Other, Node.js 24.x, explicit public output directory. The tracked public directory contains only a generic 404 page and crawler-disallow file; the API source tree is never the static output. See vercel.json. Runtime handler: api/index.ts (native standalone Fetch handler). Normal credentials are submitted to the Worker at POST /api/v1/auth/login; no external OAuth callback is registered.
 
 ## Service configuration
 
