@@ -46,6 +46,7 @@ import { work } from "./work.js";
 import { runs } from "./runs.js";
 import { reviews } from "./reviews.js";
 import type { Ctx } from "./access.js";
+import { logGatewayFailure } from "./transport.js";
 export interface AppDeps {
   origin: string;
   verify(
@@ -250,7 +251,7 @@ export function createConfiguredApp(
             : env.JOBS_PUBLIC_KEYS_JSON,
         ),
         claimNonce: limits.claimNonce,
-      });
+      }).catch((e:unknown)=>{logGatewayFailure(e,r,isHosted&&env.ORCHESTRA_GATEWAY_DIAGNOSTICS==="1");throw e;});
       if (purpose === "browser") await checkAuth();
       return verified;
     },

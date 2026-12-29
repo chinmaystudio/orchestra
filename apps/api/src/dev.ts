@@ -1,7 +1,9 @@
 import { createServer } from "node:http";
 import handler from "./app.js";
+import { createGatewayTransportHandler } from "./transport.js";
 const port = Number(process.env.PORT ?? 3000);
 const host = "127.0.0.1";
+const transportHandler=createGatewayTransportHandler(handler,{expectedOrigin:"http://"+host+":"+port,allowLoopback:true});
 createServer(async (incoming, outgoing) => {
   try {
     let n = 0;
@@ -31,7 +33,7 @@ createServer(async (incoming, outgoing) => {
       hdr.append(incoming.rawHeaders[i]!, incoming.rawHeaders[i + 1]!);
     let path = incoming.url ?? "/";
     if (!path.startsWith("/") || path.startsWith("//")) throw Error("invalid");
-    const res = await handler(
+    const res = await transportHandler(
       new Request("http://" + host + ":" + port + path, {
         method: incoming.method,
         headers: hdr,

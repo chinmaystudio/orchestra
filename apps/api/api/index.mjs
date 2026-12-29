@@ -16,13 +16,18 @@ var GatewayError = class extends Error {
 };
 var MAX_BODY = 384 * 1024;
 var FORWARD_HEADERS = ["accept", "content-type", "cookie", "origin", "x-csrf-token", "idempotency-key", "if-match"];
+var GATEWAY_TARGET = "x-orchestra-target";
+var GATEWAY_FORWARDED = "x-orchestra-forwarded";
+var GATEWAY_TRANSPORT_PATH = "/api/index";
+var MIRROR_SIGNATURE = "x-orchestra-signature";
+var MIRROR_INPUT = "x-orchestra-signature-input";
 var uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 var kidPattern = /^[a-zA-Z0-9._-]{1,120}$/;
 function nowSec() {
   return Math.floor(Date.now() / 1e3);
 }
-function fail() {
-  throw new GatewayError(401, "invalid_gateway");
+function fail(reason = "invalid_gateway") {
+  throw new GatewayError(401, reason);
 }
 async function limitedBody(request, limit = MAX_BODY) {
   const declared = request.headers.get("content-length");
@@ -58,19 +63,92 @@ async function digest(bytes2) {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes2));
   return "sha-256=:" + btoa(String.fromCharCode(...hash)) + ":";
 }
+function loopback(u) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+}
+function pinnedOrigin(raw, allowLoopback = false) {
+  try {
+    const u = new URL(raw || "");
+    if (raw !== u.origin || u.username || u.password || u.hash || u.search || u.pathname !== "/" || u.protocol !== "https:" && !(allowLoopback && u.protocol === "http:" && loopback(u))) throw Error();
+    return u.origin;
+  } catch {
+    throw new GatewayError(503, "gateway_origin_unconfigured");
+  }
+}
+function present(r) {
+  const headers = r instanceof Headers ? r : r.headers;
+  return FORWARD_HEADERS.filter((x) => headers.has(x));
+}
+function manifest(h) {
+  const raw = h.get(GATEWAY_FORWARDED);
+  if (!raw || raw.length > 256) return fail("gateway_manifest_invalid");
+  const names = raw.split(",");
+  const canonical = FORWARD_HEADERS.filter((n) => names.includes(n));
+  if (!names.includes("accept") || canonical.join(",") !== raw) return fail("gateway_manifest_invalid");
+  return canonical;
+}
 function components(r) {
-  return ["@method", "@authority", "@path", "@query", "content-digest", "x-orchestra-purpose", "x-orchestra-client", "x-orchestra-id", ...FORWARD_HEADERS.filter((x) => r.headers.has(x))];
+  return ["@method", "@authority", "@path", "@query", "content-digest", "x-orchestra-purpose", "x-orchestra-client", "x-orchestra-id", GATEWAY_TARGET, GATEWAY_FORWARDED, ...present(r)];
 }
 function routeOK(r, purpose) {
   const url = new URL(r.url);
-  if (url.username || url.password || url.hash || url.search.length > 8192 || /[\\%]/.test(url.pathname) || url.pathname.includes("//")) return false;
+  if (url.username || url.password || url.hash || url.search.length > 8192 || url.href.length > 1e4 || /[\\%]/.test(url.pathname) || url.pathname.includes("//") || url.protocol !== "https:" && !(url.protocol === "http:" && loopback(url))) return false;
   if (purpose === "jobs") return r.method === "POST" && url.pathname === "/internal/jobs/wake" && !url.search;
   return /^(?:GET|POST|PATCH|DELETE|PUT)$/.test(r.method) && /^\/api\/v1(?:\/[a-zA-Z0-9_-]+)*\/?$/.test(url.pathname);
 }
+function signaturePair(headers) {
+  const normal = headers.get("signature"), normalInput = headers.get("signature-input"), mirror = headers.get(MIRROR_SIGNATURE), mirrorInput = headers.get(MIRROR_INPUT);
+  const sig = normal ?? mirror, input = normalInput ?? mirrorInput;
+  if (!sig || !input || sig.length > 512 || input.length > 4096 || sig.includes(",") || input.includes(",") || !/^orch=:[A-Za-z0-9+/=]+:$/.test(sig) || !input.startsWith("orch=(") || normal !== null && mirror !== null && normal !== mirror || normalInput !== null && mirrorInput !== null && normalInput !== mirrorInput)
+    return fail("gateway_signature_headers_invalid");
+  return { sig, input };
+}
+async function canonicalizeGatewayRequest(transport, opts) {
+  const raw = transport.headers.get(GATEWAY_TARGET);
+  if (!raw || raw.length > 1e4) return fail("gateway_target_missing");
+  const expected = pinnedOrigin(opts.expectedOrigin, opts.allowLoopback);
+  const allowedTransport = opts.deploymentOrigin ? pinnedOrigin(opts.deploymentOrigin, opts.allowLoopback) : expected;
+  let target, observed;
+  try {
+    target = new URL(raw);
+    observed = new URL(transport.url);
+  } catch {
+    return fail("gateway_target_invalid");
+  }
+  if (raw !== target.href || target.origin !== expected || target.username || target.password || target.hash) return fail("gateway_target_invalid");
+  if (observed.username || observed.password || observed.hash || observed.origin !== expected && observed.origin !== allowedTransport) return fail("gateway_transport_authority");
+  const fixed = observed.pathname === GATEWAY_TRANSPORT_PATH;
+  if (fixed) {
+    if (observed.search && observed.search !== target.search) return fail("gateway_transport_route");
+  } else if (observed.pathname !== target.pathname || observed.search !== target.search) return fail("gateway_transport_route");
+  if (transport.headers.get("content-encoding") && transport.headers.get("content-encoding") !== "identity") return fail("gateway_encoding_invalid");
+  const purpose = transport.headers.get("x-orchestra-purpose");
+  if (purpose !== "jobs" && purpose !== "browser") return fail("gateway_envelope_invalid");
+  const headers = new Headers();
+  for (const name of manifest(transport.headers)) {
+    const value = transport.headers.get(name);
+    if (value === null) return fail("gateway_forwarded_missing");
+    headers.set(name, value);
+  }
+  for (const name of ["content-digest", "x-orchestra-purpose", "x-orchestra-client", "x-orchestra-id", GATEWAY_TARGET, GATEWAY_FORWARDED]) {
+    const value = transport.headers.get(name);
+    if (value === null) return fail("gateway_envelope_invalid");
+    headers.set(name, value);
+  }
+  const pair = signaturePair(transport.headers);
+  headers.set("signature", pair.sig);
+  headers.set("signature-input", pair.input);
+  const candidate = new Request(target, { method: transport.method, headers, redirect: "manual" });
+  if (!routeOK(candidate, purpose)) return fail("gateway_target_invalid");
+  const body = await limitedBody(transport);
+  return new Request(target, { method: transport.method, headers, body: body.byteLength ? body : void 0, redirect: "manual" });
+}
 async function verifyGatewayRequest(request, opts) {
-  if (!routeOK(request, opts.purpose) || request.headers.get("x-orchestra-purpose") !== opts.purpose || !request.headers.get("signature") || !request.headers.get("signature-input")) return fail();
+  if (!routeOK(request, opts.purpose) || request.headers.get("x-orchestra-purpose") !== opts.purpose || request.headers.get(GATEWAY_TARGET) !== request.url) return fail("gateway_envelope_invalid");
+  if (manifest(request.headers).join(",") !== present(request).join(",")) return fail("gateway_manifest_invalid");
+  signaturePair(request.headers);
   const clientIp = request.headers.get("x-orchestra-client") ?? "", requestId = request.headers.get("x-orchestra-id") ?? "";
-  if (!uuid.test(requestId) || !clientIp || clientIp.length > 80 || ![...clientIp].every((c) => /[a-zA-Z0-9:.\-]/.test(c))) return fail();
+  if (!uuid.test(requestId) || !clientIp || clientIp.length > 80 || ![...clientIp].every((c) => /[a-zA-Z0-9:.\-]/.test(c))) return fail("gateway_metadata_invalid");
   let verified;
   try {
     verified = await verifySignature(request, { label: "orch", policy: { algorithms: ["ed25519"], requiredComponents: components(request), requiredParameters: ["created", "expires", "nonce", "alg", "keyid", "tag"], maxAge: 60, clockSkew: 5, now: opts.now ?? nowSec(), validate(v) {
@@ -78,15 +156,15 @@ async function verifyGatewayRequest(request, opts) {
       return tag === opts.purpose && typeof nonce === "string" && uuid.test(nonce) && typeof created2 === "number" && typeof expires === "number" && expires >= created2 && expires - created2 <= 60;
     } }, async resolveVerifier(candidate) {
       const kid = candidate.parameters.keyid;
-      if (typeof kid !== "string" || !kidPattern.test(kid) || !Object.hasOwn(opts.publicKeys, kid)) return fail();
+      if (typeof kid !== "string" || !kidPattern.test(kid) || !Object.hasOwn(opts.publicKeys, kid)) return fail("gateway_key_invalid");
       const jwk = opts.publicKeys[kid];
-      if (!jwk || jwk.d !== void 0 || jwk.kty !== "OKP" || jwk.crv !== "Ed25519") return fail();
+      if (!jwk || jwk.d !== void 0 || jwk.kty !== "OKP" || jwk.crv !== "Ed25519") return fail("gateway_key_invalid");
       return webcrypto.verifier(await crypto.subtle.importKey("jwk", jwk, "Ed25519", false, ["verify"]));
     } });
   } catch {
-    return fail();
+    return fail("gateway_signature_invalid");
   }
-  if (await digest(await limitedBody(request.clone())) !== request.headers.get("content-digest")) return fail();
+  if (await digest(await limitedBody(request.clone())) !== request.headers.get("content-digest")) return fail("gateway_digest_invalid");
   const nonceKey = opts.purpose + ":" + String(verified.parameters.keyid) + ":" + String(verified.parameters.nonce);
   let acquired = false;
   try {
@@ -94,7 +172,7 @@ async function verifyGatewayRequest(request, opts) {
   } catch {
     throw new GatewayError(503, "replay_store_unavailable");
   }
-  if (!acquired) return fail();
+  if (!acquired) return fail("gateway_replay");
   return { clientIp, requestId };
 }
 
@@ -2775,6 +2853,44 @@ async function reviews(req, p, x) {
   return void 0;
 }
 
+// apps/api/src/transport.ts
+var reasons = /* @__PURE__ */ new Set([
+  "gateway_target_missing",
+  "gateway_target_invalid",
+  "gateway_origin_unconfigured",
+  "gateway_transport_authority",
+  "gateway_transport_route",
+  "gateway_encoding_invalid",
+  "gateway_envelope_invalid",
+  "gateway_forwarded_missing",
+  "gateway_manifest_invalid",
+  "gateway_signature_headers_invalid",
+  "gateway_metadata_invalid",
+  "gateway_signature_invalid",
+  "gateway_key_invalid",
+  "gateway_digest_invalid",
+  "gateway_replay",
+  "replay_store_unavailable",
+  "payload_too_large"
+]);
+function logGatewayFailure(e, request, enabled) {
+  if (!enabled || !(e instanceof GatewayError) || !request.headers.has(GATEWAY_TARGET)) return;
+  console.warn("orchestra_gateway_reject stage=" + (reasons.has(e.code) ? e.code : "gateway_other"));
+}
+function createGatewayTransportHandler(handler2, opts, diagnostics = false) {
+  return async function(transport) {
+    let canonical;
+    try {
+      canonical = await canonicalizeGatewayRequest(transport, opts);
+    } catch (e) {
+      logGatewayFailure(e, transport, diagnostics);
+      const status2 = e instanceof GatewayError ? e.status : 503;
+      return errorResponse(new Fault(status2, status2 === 503 ? "SERVICE_UNAVAILABLE" : "INVALID_GATEWAY", "Request could not be verified."));
+    }
+    return handler2(canonical);
+  };
+}
+
 // apps/api/src/app.ts
 function normalize(e) {
   if (e instanceof GatewayError)
@@ -2854,12 +2970,12 @@ function createConfiguredApp(env = process.env, override) {
   );
   if (!env.PUBLIC_ORIGIN || publicUrl.origin !== env.PUBLIC_ORIGIN || publicUrl.username || publicUrl.password)
     return unavailable();
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+  const loopback2 = ["localhost", "127.0.0.1", "[::1]"].includes(
     publicUrl.hostname
   );
-  if (publicUrl.protocol !== "https:" && !(publicUrl.protocol === "http:" && loopback && !isHosted))
+  if (publicUrl.protocol !== "https:" && !(publicUrl.protocol === "http:" && loopback2 && !isHosted))
     return unavailable();
-  if (override && (isHosted || env.NODE_ENV !== "test" || !loopback))
+  if (override && (isHosted || env.NODE_ENV !== "test" || !loopback2))
     return unavailable();
   if (isHosted && env.ORCHESTRA_TEST_MODE) return unavailable();
   const appPool = database(env.DATABASE_URL, env), authPool = database(env.AUTH_DATABASE_URL, env);
@@ -2915,6 +3031,9 @@ function createConfiguredApp(env = process.env, override) {
           purpose === "browser" ? env.GATEWAY_PUBLIC_KEYS_JSON : env.JOBS_PUBLIC_KEYS_JSON
         ),
         claimNonce: limits.claimNonce
+      }).catch((e) => {
+        logGatewayFailure(e, r, isHosted && env.ORCHESTRA_GATEWAY_DIAGNOSTICS === "1");
+        throw e;
       });
       if (purpose === "browser") await checkAuth();
       return verified;
@@ -2985,7 +3104,14 @@ async function handler(req) {
 }
 
 // apps/api/src/vercel-entry.ts
-var vercel_entry_default = { fetch: handler };
+var deployment = process.env.VERCEL_URL;
+var deploymentOrigin = deployment && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/.test(deployment) ? "https://" + deployment : void 0;
+var vercel_entry_default = {
+  fetch: createGatewayTransportHandler(handler, {
+    expectedOrigin: process.env.ORCHESTRA_API_ORIGIN,
+    deploymentOrigin
+  }, process.env.ORCHESTRA_GATEWAY_DIAGNOSTICS === "1")
+};
 export {
   vercel_entry_default as default
 };

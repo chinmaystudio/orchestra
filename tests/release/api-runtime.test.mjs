@@ -24,7 +24,7 @@ test("serverless function is deterministic plain JavaScript with restricted stat
   assert.equal(bundled.status,0,"Server bundle stale or cannot build from checked-in source.");
 });
 
-test("ordinary Node loads copied server function without a workspace TS or tsx runtime and rejects unsigned request",async()=>{
+test("ordinary Node loads copied server function without TS, verifies rewritten signed target, rejects unsigned and replay",async()=>{
   const pkg=JSON.parse(await readFile(path.join(api,"package.json"),"utf8"));
   // A new directory outside the repository avoids parent lookup in workspace node_modules.
   const tmpRoot=await realpath(os.tmpdir());
@@ -52,31 +52,42 @@ test("ordinary Node loads copied server function without a workspace TS or tsx r
     assert.ok(!(await readdir(nm)).includes("tsx"));
     await writeFile(probe,[
       'import assert from "node:assert/strict";',
-      'import { generateKeyPairSync } from "node:crypto";',
-      'import handler from "./index.mjs";',
+      'import { generateKeyPairSync,createHash,randomUUID } from "node:crypto";',
+      'import pg from "pg";',
+      'import { appendSignature,createSignature,webcrypto } from "http-message-sig";',
       'const ref="a".repeat(20);',
       'const db=(role)=>{const host=["aws-0-offline","pooler","supabase","com"].join(".");const u=new URL("postgres://"+host+":6543/postgres?sslmode=verify-full");u.username="orchestra_"+role+"."+ref;u.password="fixture";return u.href;};',
-      'const keys=JSON.stringify({fixture:generateKeyPairSync("ed25519").publicKey.export({format:"jwk"})});',
+      'const pair=generateKeyPairSync("ed25519");const keys=JSON.stringify({fixture:pair.publicKey.export({format:"jwk"})});',
       'Object.assign(process.env,{',
-      ' NODE_ENV:"production",PUBLIC_ORIGIN:"https://orchestra.invalid",',
+      ' NODE_ENV:"production",PUBLIC_ORIGIN:"https://orchestra.invalid",ORCHESTRA_API_ORIGIN:"https://origin.invalid",VERCEL_URL:"deployment.vercel.app",',
       ' ORCHESTRA_SUPABASE_PROJECT_REF:ref,SUPABASE_AUTH_PUBLISHABLE_KEY:"sb_publishable_"+"A".repeat(30),',
       ' DATABASE_URL:db("web"),AUTH_DATABASE_URL:db("auth"),WORKER_DATABASE_URL:db("worker"),',
       ' UPSTASH_REDIS_REST_URL:"https://redis.invalid",UPSTASH_REDIS_REST_TOKEN:"fixture",',
       ' GATEWAY_PUBLIC_KEYS_JSON:keys,JOBS_PUBLIC_KEYS_JSON:keys,ORCHESTRA_DAILY_TOKEN_CEILING:"0",',
       '});',
-      'globalThis.fetch=async()=>{throw Error("Unexpected outbound request in offline smoke");};',
+      'let sql=0,redis=0;pg.Pool.prototype.query=async function(text){assert.match(text,/pg_roles/);sql++;return {rowCount:1,rows:[{}]};};',
+      'globalThis.fetch=async(input,init)=>{assert.equal(input,"https://redis.invalid");const args=JSON.parse(init.body);assert.equal(args[0],"SET");assert.ok(args[1].startsWith("orchestra:v1:nonce:"));redis++;return Response.json({result:redis===1?"OK":null});};',
+      'const {default:handler}=await import("./index.mjs");',
       'assert.equal(typeof handler.fetch,"function");',
       'const r=await handler.fetch(new Request("https://origin.invalid/api/v1/session"));',
       'assert.equal(r.status,401);',
       'assert.equal(r.headers.get("cache-control"),"private, no-store");',
       'assert.equal((await r.json()).error.code,"INVALID_GATEWAY");',
-      'console.log("Plain Node production fixture: 401 INVALID_GATEWAY before provider or SQL access.");',
+      'assert.equal(sql,0);assert.equal(redis,0);',
+      'const target="https://origin.invalid/api/v1/session";',
+      'const h=new Headers({"accept":"application/json","x-orchestra-target":target,"x-orchestra-forwarded":"accept","x-orchestra-purpose":"browser","x-orchestra-client":"127.0.0.1","x-orchestra-id":randomUUID(),"content-digest":"sha-256=:"+createHash("sha256").digest("base64")+":"});',
+      'const base=new Request(target,{headers:h});const key=await crypto.subtle.importKey("jwk",pair.privateKey.export({format:"jwk"}),"Ed25519",false,["sign"]);const now=Math.floor(Date.now()/1000);',
+      'const signed=appendSignature(h,await createSignature(base,{label:"orch",components:["@method","@authority","@path","@query","content-digest","x-orchestra-purpose","x-orchestra-client","x-orchestra-id","x-orchestra-target","x-orchestra-forwarded","accept"],parameters:{alg:"ed25519",created:now,expires:now+60,keyid:"fixture",nonce:randomUUID(),tag:"browser"},signer:webcrypto.signer(key)}));',
+      'signed.set("x-orchestra-signature",signed.get("signature"));signed.set("x-orchestra-signature-input",signed.get("signature-input"));signed.delete("signature");signed.delete("signature-input");',
+      'const transport=()=>new Request("https://deployment.vercel.app/api/index",{headers:signed});const valid=await handler.fetch(transport());assert.equal(valid.status,401);assert.equal((await valid.json()).error.code,"UNAUTHENTICATED");assert.equal(sql,1);assert.equal(redis,1);',
+      'const replay=await handler.fetch(transport());assert.equal(replay.status,401);assert.equal((await replay.json()).error.code,"INVALID_GATEWAY");assert.equal(sql,1);assert.equal(redis,2);',
+      'console.log("Plain Node fixture: unsigned 401 INVALID_GATEWAY; signed rewrite reaches session auth; replay 401 INVALID_GATEWAY.");',
     ].join("\n"),"utf8");
     // Do not inherit deployment credentials or NODE_OPTIONS/loader flags.
     const env={SystemRoot:process.env.SystemRoot??"",PATH:path.dirname(process.execPath)};
     const result=spawnSync(process.execPath,[probe],{cwd:tmp,env,encoding:"utf8",timeout:30_000,windowsHide:true});
     assert.equal(result.status,0,"Isolated plain Node entry failed: "+(result.stderr||"").slice(0,1000));
-    assert.match(result.stdout,/401 INVALID_GATEWAY/);
+    assert.match(result.stdout,/signed rewrite reaches session auth; replay 401 INVALID_GATEWAY/);
   } finally {
     // Remove only the files and junctions created by this exact test, never package data.
     assert.equal(path.dirname(await realpath(tmp)),tmpRoot);

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {browserRoundtrip,makeLocalAssets} from './browser-roundtrip.mjs';
 import {createWorker} from '../../apps/edge/src/index.ts';
 import {createConfiguredApp} from '../../apps/api/src/app.ts';
+import {createGatewayTransportHandler} from '../../apps/api/src/transport.ts';
 import {Fault} from '../../apps/api/src/common.ts';
 
 const root=fileURLToPath(new URL('../../',import.meta.url)), label='orchestra.qa.roundtrip='+randomUUID(), containers=[];
@@ -67,7 +68,7 @@ try {
  phase='assemble local edge and API';const g=kp(),j=kp();let api,edge;const apiOrigin=await httpService(()=>api),pubOrigin=await httpService(()=>edge);
  const env={NODE_ENV:'test',DEPLOYMENT_ENV:'development',PUBLIC_ORIGIN:pubOrigin,DATABASE_URL:logins.app,AUTH_DATABASE_URL:logins.auth,WORKER_DATABASE_URL:logins.worker,
  REDIS_URL:'redis://:'+rpass+'@127.0.0.1:'+port(rd,6379),GATEWAY_PUBLIC_KEYS_JSON:JSON.stringify({gateway:g.pub}),JOBS_PUBLIC_KEYS_JSON:JSON.stringify({scheduler:j.pub})};
- const apiOne=await createConfiguredApp(env,fixtureProvider),apiTwo=await createConfiguredApp(env,fixtureProvider);let sequence=0; api=req=>(sequence++%2?apiOne:apiTwo)(req);closeApi=()=>Promise.all([apiOne.close(),apiTwo.close()]);
+ const apiOne=await createConfiguredApp(env,fixtureProvider),apiTwo=await createConfiguredApp(env,fixtureProvider);let sequence=0; api=createGatewayTransportHandler(req=>(sequence++%2?apiOne:apiTwo)(req),{expectedOrigin:apiOrigin,allowLoopback:true});closeApi=()=>Promise.all([apiOne.close(),apiTwo.close()]);
  const worker=createWorker(),ed={PUBLIC_ORIGIN:pubOrigin,API_ORIGIN:apiOrigin,DEPLOYMENT_ENV:'development',GATEWAY_PRIVATE_JWK:JSON.stringify(g.priv),GATEWAY_KEY_ID:'gateway',JOBS_PRIVATE_JWK:JSON.stringify(j.priv),JOBS_KEY_ID:'scheduler',ASSETS:await makeLocalAssets(root)};
  edge=req=>worker.fetch(req,ed);
  async function call(who,method,route,body,extra={}){const identity=accounts.get(who)||{jar:new Map(),csrf:null};accounts.set(who,identity);const h={'accept':'application/json',...extra};if(identity.jar.size)h.cookie=[...identity.jar].map(([k,v])=>k+'='+v).join('; ');if(method!=='GET'){h.origin=extra.origin??pubOrigin;h['content-type']='application/json';if(identity.csrf)h['x-csrf-token']=identity.csrf;}

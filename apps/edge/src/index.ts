@@ -1,4 +1,4 @@
-import {FORWARD_HEADERS,GatewayError,limitedBody,signGatewayRequest,type Purpose} from "@orchestra/contracts/gateway";
+import {FORWARD_HEADERS,GatewayError,limitedBody,signGatewayRequest,gatewayTransportRequest,type Purpose} from "@orchestra/contracts/gateway";
 interface Env { ASSETS:{fetch(input:Request):Promise<Response>}; PUBLIC_ORIGIN:string; API_ORIGIN:string; DEPLOYMENT_ENV:"development"|"staging"|"production"; GATEWAY_PRIVATE_JWK:string; GATEWAY_KEY_ID:string; JOBS_PRIVATE_JWK:string; JOBS_KEY_ID:string; }
 interface Ctx {waitUntil(p:Promise<unknown>):void;}
 const security:Record<string,string>={
@@ -16,7 +16,7 @@ async function forward(input:Request,env:Env,purpose:Purpose,requestId:string,ip
  const data=await limitedBody(input);const unsigned=new Request(upstream+u.pathname+u.search,{method:input.method,headers:h,body:data.byteLength?data:undefined,redirect:"manual"});
  const jobs=purpose==="jobs";const jwk=JSON.parse(jobs?env.JOBS_PRIVATE_JWK:env.GATEWAY_PRIVATE_JWK);
  const signed=await signGatewayRequest(unsigned,{purpose,requestId,clientIp:ip,keyId:jobs?env.JOBS_KEY_ID:env.GATEWAY_KEY_ID,privateKey:jwk});
- const res=await transport(signed,{redirect:"manual",signal:AbortSignal.timeout(24000)});
+ const res=await transport(await gatewayTransportRequest(signed),{redirect:"manual",signal:AbortSignal.timeout(24000)});
  // The email/password sign-in exchange occurs entirely within the API. No API redirect or Location header is valid.
  if(res.status>=300&&res.status<400)return error(502,"invalid_origin_redirect",requestId);
  if(res.headers.get("content-type")?.includes("text/html"))return error(502,"unexpected_origin_type",requestId);
