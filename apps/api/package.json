@@ -8,9 +8,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/bundle.mjs --check",
     "test": "tsx --test test/*.test.ts",
-    "dev": "tsx src/dev.ts"
+    "dev": "tsx src/dev.ts",
+    "bundle": "node scripts/bundle.mjs --write"
   },
   "dependencies": {
     "@orchestra/contracts": "workspace:*",
@@ -20,12 +21,17 @@
     "pg": "8.23.1",
     "redis": "6.4.0",
     "@simplewebauthn/server": "14.2.1",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@langchain/core": "1.5.7",
+    "@langchain/langgraph": "1.8.2",
+    "drizzle-orm": "0.45.4",
+    "http-message-sig": "0.4.0"
   },
   "devDependencies": {
     "@types/node": "^24",
     "@types/pg": "8.23.1",
     "typescript": "^5.9.3",
-    "tsx": "4.23.16"
+    "tsx": "4.23.16",
+    "esbuild": "0.28.2"
   }
 }
