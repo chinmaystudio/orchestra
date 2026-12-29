@@ -98,7 +98,7 @@ export function database(
 }
 export const MAXES = {
   login: [10, 600],
-  callback: [10, 600],
+  login_account: [10, 600],
   read: [120, 60],
   search: [30, 60],
   mutate: [30, 60],

@@ -17,12 +17,10 @@ async function forward(input:Request,env:Env,purpose:Purpose,requestId:string,ip
  const jobs=purpose==="jobs";const jwk=JSON.parse(jobs?env.JOBS_PRIVATE_JWK:env.GATEWAY_PRIVATE_JWK);
  const signed=await signGatewayRequest(unsigned,{purpose,requestId,clientIp:ip,keyId:jobs?env.JOBS_KEY_ID:env.GATEWAY_KEY_ID,privateKey:jwk});
  const res=await transport(signed,{redirect:"manual",signal:AbortSignal.timeout(24000)});
- if(res.status>=300&&res.status<400){
- const loc=res.headers.get("location");const callback=u.pathname==="/api/v1/auth/google/callback"||u.pathname==="/api/v1/auth/google/start";
- if(!loc||!callback)return error(502,"invalid_origin_redirect",requestId);
- const next=new URL(loc,fixedOrigin(env.PUBLIC_ORIGIN,dev));if(next.username||next.password||(next.origin!==fixedOrigin(env.PUBLIC_ORIGIN,dev)&&next.origin!=="https://accounts.google.com"))return error(502,"invalid_origin_redirect",requestId);
- }else if(res.headers.get("content-type")?.includes("text/html"))return error(502,"unexpected_origin_type",requestId);
- const outgoing=new Headers();for(const name of ["content-type","location","retry-after","content-disposition","etag"]){const v=res.headers.get(name);if(v!==null)outgoing.set(name,v);}for(const cookie of res.headers.getSetCookie())outgoing.append("set-cookie",cookie);
+ // The email/password sign-in exchange occurs entirely within the API. No API redirect or Location header is valid.
+ if(res.status>=300&&res.status<400)return error(502,"invalid_origin_redirect",requestId);
+ if(res.headers.get("content-type")?.includes("text/html"))return error(502,"unexpected_origin_type",requestId);
+ const outgoing=new Headers();for(const name of ["content-type","retry-after","content-disposition","etag"]){const v=res.headers.get(name);if(v!==null)outgoing.set(name,v);}for(const cookie of res.headers.getSetCookie())outgoing.append("set-cookie",cookie);
  outgoing.set("x-request-id",requestId);outgoing.set("cache-control","private, no-store");return new Response(res.body,{status:res.status,headers:outgoing});
 }
 export function createWorker(transport:typeof fetch=fetch){return {async fetch(request:Request,env:Env):Promise<Response>{
@@ -32,6 +30,8 @@ export function createWorker(transport:typeof fetch=fetch){return {async fetch(r
  if(u.pathname==="/internal"||u.pathname.startsWith("/internal/"))return harden(error(404,"not_found",id),tls,true);
  if(apiPath(u.pathname)){
  if(!/^\/api\/v1\/(?:auth|session|sessions|workspaces|invitations|passkeys)(?:\/[a-zA-Z0-9_-]+)*\/?$/.test(u.pathname))return harden(error(404,"not_found",id),tls,true);
+ if(/^\/api\/v1\/auth(?:\/|$)/.test(u.pathname)&&!["/api/v1/auth/login","/api/v1/auth/logout"].includes(u.pathname))return harden(error(404,"not_found",id),tls,true);
+ if(/^\/api\/v1\/auth\/(?:login|logout)$/.test(u.pathname)&&request.method!=="POST")return harden(error(405,"method_not_allowed",id),tls,true);
  if(!["GET","POST","PUT","PATCH","DELETE"].includes(request.method))return harden(error(405,"method_not_allowed",id),tls,true);
  const ip=request.headers.get("cf-connecting-ip")??(dev?"127.0.0.1":"");if(!ip)return harden(error(503,"client_metadata_unavailable",id),tls,true);
  const res=await forward(request,env,"browser",id,ip,transport);return harden(res,tls,true);

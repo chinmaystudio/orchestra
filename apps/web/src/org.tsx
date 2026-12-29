@@ -582,7 +582,7 @@ export function Settings() {
                 );
               }}
             >
-              <Field label="Recipient’s Google email">
+              <Field label="Recipient’s email">
                 <input type="email" name="email" required />
               </Field>
               <p>

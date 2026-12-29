@@ -10,7 +10,7 @@ const rules=[
  ['Private key block',/-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----/],
  ['GitHub credential',/\b(?:gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{25,})\b/],
  ['Google OAuth credential',/\bGOCSPX-[a-zA-Z0-9_-]{20,}/],
- ['Provider secret',/\b(?:sb_secret_|sbp_|sk-proj-|sk-live-|xox[baprs]-)[A-Za-z0-9_-]{25,}/],
+ ['Provider key or secret',/\b(?:sb_publishable_|sb_secret_|sbp_|sk-proj-|sk-live-|xox[baprs]-)[A-Za-z0-9_-]{25,}/],
  ['AWS credential',/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
  ['Private JWK',/["']d["']\s*:\s*["'][A-Za-z0-9_-]{28,}["']/],
  ['Embedded session/JWT',/\beyJ[A-Za-z0-9_-]{14,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b/]
@@ -21,6 +21,6 @@ let files=0,bytes=0;const failures=[];for(const p of names){if(p.includes('..')&
  const s=b.toString('utf8');if(s.includes('\0')){failures.push(p+': unexpected binary');continue;}for(const [label,pattern]of rules)if(pattern.test(s))failures.push(p+': '+label);
  // Direct URI literals in code may be synthetic, but no credentials should ever target a real managed provider hostname.
  if(/postgres(?:ql)?:\/\/[^\s/@]+:[^\s/@<>${}]+@[^\s/'"`]+\.(?:supabase\.co|pooler\.supabase\.com)[/:]/i.test(s))failures.push(p+': managed data connection literal');
- if(/(?:^|\/)(?:\.env\.example|\.dev\.vars\.example)$/.test(p)){for(const line of s.split('\n'))if(/^(?:.*(?:PASSWORD|PRIVATE_JWK|SECRET|DATABASE_URL|TOKEN|GATEWAY_PUBLIC_KEYS_JSON|JOBS_PUBLIC_KEYS_JSON))=.+/.test(line)&&!line.includes('=\r'))failures.push(p+': populated secret example');}
+ if(/(?:^|\/)(?:\.env\.example|\.dev\.vars\.example)$/.test(p)){for(const line of s.split('\n'))if(/^(?:.*(?:PASSWORD|PRIVATE_JWK|SECRET|DATABASE_URL|TOKEN|SUPABASE_AUTH_PUBLISHABLE_KEY|GATEWAY_PUBLIC_KEYS_JSON|JOBS_PUBLIC_KEYS_JSON))=.+/.test(line)&&!line.includes('=\r'))failures.push(p+': populated secret example');}
 }
 if(failures.length){console.error(failures.join('\n'));process.exitCode=1;}else console.log('Release file check passed: '+files+' files, '+bytes+' bytes, '+mode+' view. Repository paths and common credential patterns checked; not a guarantee against all sensitive content.');

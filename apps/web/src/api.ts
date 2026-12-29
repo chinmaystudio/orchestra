@@ -73,7 +73,11 @@ export function createApi(): Api {
         );
       const envelope = await res.json();
       if (!res.ok) {
-        if (res.status === 401 && path !== "/session")
+        if (
+          res.status === 401 &&
+          path !== "/session" &&
+          path !== "/auth/login"
+        )
           window.dispatchEvent(new Event("orchestra:unauthorized"));
         throw new ApiError(
           res.status,

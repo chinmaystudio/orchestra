@@ -11,12 +11,13 @@ export const ReviewRequest=z.object({reviewerId:id.optional()}).strict();
 export const ReviewDecision=z.object({versionId:id,decision:z.enum(["approved","changes_requested","rejected"]),note:z.string().trim().max(2000).default("")}).strict();
 export const Task=z.object({id,projectId:id,departmentId:id.nullable(),departmentName:z.string().nullable(),parentId:id.nullable(),reviewerId:id.nullable(),title:short,description:text,status,priority,dueDate:due.nullable(),version:z.number().int().positive(),updatedAt:z.string(),assignee:z.object({type:z.enum(["agent","employee"]),id,name:z.string()}).nullable(),assignedUserId:id.nullable()});
 export const Session=z.object({user:z.object({id,email:z.email(),displayName:z.string()}),csrfToken:z.string(),theme:z.enum(["light","dark","system"])});
-export const schemas={CreateTask,UpdateTask,Assignment,Comment,StartRun,ReviewRequest,ReviewDecision,Task,Session};
+export const EmailLogin=z.object({email:z.string().trim().email().max(254).transform(v=>v.toLowerCase()),password:z.string().min(1).max(1024)}).strict();
+export const LoginResult=z.object({signedIn:z.literal(true)});
+export const schemas={CreateTask,UpdateTask,Assignment,Comment,StartRun,ReviewRequest,ReviewDecision,Task,Session,EmailLogin,LoginResult};
 type Entry={method:"get"|"post"|"patch"|"delete";path:string; operation:string;body?:keyof typeof schemas;data?:keyof typeof schemas;success?:number;list?:boolean;publicFlow?:boolean;};
 const w="/workspaces/{workspaceId}";
 export const routes:Entry[]=[
- {method:"post",path:"/auth/google/start",operation:"startGoogleSignIn",publicFlow:true},
- {method:"get",path:"/auth/google/callback",operation:"completeGoogleSignIn",publicFlow:true,success:303},
+ {method:"post",path:"/auth/login",operation:"signInWithEmail",body:"EmailLogin",data:"LoginResult",publicFlow:true},
  {method:"get",path:"/session",operation:"getSession",data:"Session"},
  {method:"post",path:"/auth/logout",operation:"signOut"},
  {method:"get",path:"/workspaces",operation:"listWorkspaces",list:true},

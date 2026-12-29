@@ -12,9 +12,20 @@
 
 ## Still gated
 
-- Real Google OAuth consent + callbacks and physical passkey enrollment/recovery, real model inference on the chosen provider, and end-to-end human approval with a real generated output.
+- Historical identity-provider gate (superseded by the email/password addendum below); physical passkey enrollment/recovery, real model inference on the chosen provider, and end-to-end human approval with a real generated output.
 - Cloudflare Worker and Vercel deployments with real secrets, origin protection, timers, monitoring and quotas. Local HTTP/emulator results do not verify remote hosts.
 - Dedicated Supabase project selection, free-plan capacity, disabled Data API and restricted SQL/RPC grants, SSL trust, separated secrets and tested backups on the actual managed host. Local PostgreSQL data controls and local restore tests are not evidence of a hosted backup.
 - Physical phone and assistive-technology testing, account-level quota evidence, and independent review before onboarding real staff. New browser operations, transfer limits and production behavior must be rechecked after changes; a synthetic screenshot cannot prove a feature works.
 
 `docs/qa/acceptance.md` contains the repeatable gate procedures and `docs/qa/provider-limits.md` identifies current vendor constraints. A failed, unavailable, untested, or simulated service is never counted as a live integration pass.
+
+## 30 December 2026, 01:24 IST — email/password revision
+
+User requested normal email/password sign-in, superseding Google OAuth. The active flow is now provider-verified Supabase Auth and existing opaque, cookie-based Orchestra sessions; no Google redirect is required. The historical provider fixture above is not current release evidence.
+
+- **Repeatable local integration:** 16/16 pass, exit 0, 19 real PostgreSQL migrations. Started 29 December 2026 19:53:44 UTC and finished 19:54:43 UTC. Fresh labeled PostgreSQL/Redis containers, two API replicas, HTTP edge, and a real compiled frontend in isolated headless Chrome. Supabase Auth remained an injected synthetic identity fixture; no credentials or live provider account were tested.
+- **Identity and boundary:** wrong/unknown/uninvited credentials all returned the same generic 401, fixture provider outage returned 503, cross-origin login was rejected before provider access, Google and public signup endpoints returned 404, and a different provider subject could not inherit an existing account by email. Pre-auth IP and normalized email-account limits were shared across both replicas and enforced before fixture calls. Two tenants remained isolated; invitation binding, one-use acceptance, fresh passkey options, denied elevated action without step-up, CSRF rejection, persistence, review assignment and logout/re-login still passed.
+- **Actual browser login:** entered generated fixture email/password through the rendered production form, observed the real same-origin login API and issued Secure, HttpOnly, SameSite=Lax session cookie, created a DB-backed task and comment, reloaded and independently verified exact persisted message count. No cookie injection, real profile or external browsing. Both API pools/Redis clients closed and both owned throwaway containers auto-removed. See the current ignored `tests/.artifacts/local-roundtrip.json` report and `tests/.artifacts/visual/local-production-flow.png`.
+- **Edge and release checks:** TypeScript passed, edge suite 5/5 passed (no accepted API redirects, removed unexpected Location headers and disabled obsolete auth routes), compiled output and Supabase configuration static suite 6/6 passed. These are not proof that the hosted provider has been configured correctly.
+
+**Still gated:** actual owner-approved confirmed Supabase Auth account login on the dedicated staging project; sign-in and provider revocation, email verification, operator account onboarding, password recovery/mail delivery and local session revocation; public-source bundle, live gateway/worker, backup/restore, inference ceilings and real passkeys. Do not disable email confirmation to work around hosted SMTP restrictions, enable open registration, release actual staff data, add billing or introduce a broad service-role secret. No public release or hosted authentication was asserted by this run.

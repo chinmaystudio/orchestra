@@ -71,8 +71,7 @@ export function cookie(name: string, value: string, sec: number) {
     sec
   );
 }
-export const sid = "__Host-orchestra-session",
-  flow = "__Host-orchestra-flow";
+export const sid = "__Host-orchestra-session";
 export const csrf = (raw: string) => digest("orchestra/csrf/v1:" + raw);
 export async function readJson<T>(
   r: Request,

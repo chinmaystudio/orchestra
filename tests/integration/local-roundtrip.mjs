@@ -10,9 +10,10 @@ import assert from 'node:assert/strict';
 import {browserRoundtrip,makeLocalAssets} from './browser-roundtrip.mjs';
 import {createWorker} from '../../apps/edge/src/index.ts';
 import {createConfiguredApp} from '../../apps/api/src/app.ts';
+import {Fault} from '../../apps/api/src/common.ts';
 
 const root=fileURLToPath(new URL('../../',import.meta.url)), label='orchestra.qa.roundtrip='+randomUUID(), containers=[];
-const report={scope:'Disposable local HTTP edge + real origin/DB/Redis. Synthetic OIDC provider and test identities; no external AI, Google, or staging.',startedAt:new Date().toISOString(),passed:[],failed:null,cleanup:[]};
+const report={scope:'Disposable local HTTP edge + real origin/DB/Redis. Synthetic email/password identity provider; no external AI, real Auth provider, or staging.',startedAt:new Date().toISOString(),passed:[],failed:null,cleanup:[]};
 let phase='initialize',serviceClose=[], closeApi;
 function docker(args,input,env={}){
   const r=spawnSync('docker',args,{encoding:'utf8',input,timeout:50_000,env:{...process.env,...env},windowsHide:true,maxBuffer:4*1024*1024});
@@ -38,10 +39,10 @@ async function httpService(getHandler){
  serviceClose.push(()=>new Promise(done=>{s.close(done);s.closeAllConnections();}));return 'http://127.0.0.1:'+s.address().port;
 }
 function kp(){const p=generateKeyPairSync('ed25519');return {priv:p.privateKey.export({format:'jwk'}),pub:p.publicKey.export({format:'jwk'})};}
-const accounts = new Map(), flows=new Map();let selected;
+const accounts = new Map(), fixtureAccounts=new Map();let providerCalls=0;
+for(const [name,email] of [['a','owner-a@example.invalid'],['b','owner-b@example.invalid'],['emp','employee-a@example.invalid'],['unknown','uninvited@example.invalid']])fixtureAccounts.set(email,{identity:{issuer:'https://fixture.supabase.invalid/auth/v1',subject:randomUUID(),email,name},password:randomBytes(32).toString('base64url')});
 const fixtureProvider={
- async begin(state,nonce,verifier){assert(selected&&nonce&&verifier);const code=randomUUID();flows.set(code,{state,nonce,verifier,identity:selected});const fake=new URL('http://127.0.0.1/identity-fixture');fake.searchParams.set('code',code);fake.searchParams.set('state',state);return fake.href;},
- async exchange(u,state,nonce,verifier){const code=u.searchParams.get('code'),pending=flows.get(code);assert(pending&&pending.state===state&&pending.nonce===nonce&&pending.verifier===verifier);flows.delete(code);return pending.identity;}
+ async signIn(email,password){providerCalls++;if(email==='outage@example.invalid')throw new Fault(503,'SERVICE_UNAVAILABLE','Service temporarily unavailable.');const account=fixtureAccounts.get(email);if(!account||account.password!==password)throw new Fault(401,'SIGN_IN_FAILED','Sign-in could not be completed. Check your email and password.');return {...account.identity};}
 };
 function pass(t){report.passed.push(t);console.log('PASS',t);}
 function expectStatus(result,expected){
@@ -69,16 +70,26 @@ try {
  const apiOne=await createConfiguredApp(env,fixtureProvider),apiTwo=await createConfiguredApp(env,fixtureProvider);let sequence=0; api=req=>(sequence++%2?apiOne:apiTwo)(req);closeApi=()=>Promise.all([apiOne.close(),apiTwo.close()]);
  const worker=createWorker(),ed={PUBLIC_ORIGIN:pubOrigin,API_ORIGIN:apiOrigin,DEPLOYMENT_ENV:'development',GATEWAY_PRIVATE_JWK:JSON.stringify(g.priv),GATEWAY_KEY_ID:'gateway',JOBS_PRIVATE_JWK:JSON.stringify(j.priv),JOBS_KEY_ID:'scheduler',ASSETS:await makeLocalAssets(root)};
  edge=req=>worker.fetch(req,ed);
- async function call(who,method,route,body,extra={}){const identity=accounts.get(who)||{jar:new Map(),csrf:null};accounts.set(who,identity);const h={'accept':'application/json',...extra};if(identity.jar.size)h.cookie=[...identity.jar].map(([k,v])=>k+'='+v).join('; ');if(method!=='GET'){h.origin=pubOrigin;h['content-type']='application/json';if(identity.csrf)h['x-csrf-token']=identity.csrf;}
+ async function call(who,method,route,body,extra={}){const identity=accounts.get(who)||{jar:new Map(),csrf:null};accounts.set(who,identity);const h={'accept':'application/json',...extra};if(identity.jar.size)h.cookie=[...identity.jar].map(([k,v])=>k+'='+v).join('; ');if(method!=='GET'){h.origin=extra.origin??pubOrigin;h['content-type']='application/json';if(identity.csrf)h['x-csrf-token']=identity.csrf;}
  const r=await fetch(pubOrigin+'/api/v1'+route,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(12_000)});const cookies=r.headers.getSetCookie();
  for(const v of cookies){const y=v.split(';')[0],i=y.indexOf('='); if(!v.includes('HttpOnly')||!v.includes('Secure')||!v.includes('SameSite=Lax')||!v.includes('Path=/'))throw new Error('Required cookie attributes omitted');if(i>0){if(y.slice(i+1))identity.jar.set(y.slice(0,i),y.slice(i+1));else identity.jar.delete(y.slice(0,i));}}
  assert(/no-store/i.test(r.headers.get('cache-control')||''),'Uncacheable API response required.');
  const b=(r.headers.get('content-type')??'').includes('json')?await r.json():null;return{status:r.status,body:b,location:r.headers.get('location')};}
  phase='unauthenticated and direct-origin boundaries';expectStatus(await call('anon','GET','/session'),[401]);
  const raw=await fetch(apiOrigin+'/api/v1/session');assert([401,403].includes(raw.status),'Direct origin must deny normal unsigned request');pass('Direct origin and anonymous session correctly denied.');
- async function login(label,email){selected={issuer:'https://accounts.google.com',subject:email,email,name:label};const started=expectStatus(await call(label,'POST','/auth/google/start',{}),[200]);const u=new URL(started.authorizationUrl);const finished=await call(label,'GET','/auth/google/callback'+u.search);expectStatus(finished,[303]);assert.equal(new URL(finished.location).origin,pubOrigin);const ss=expectStatus(await call(label,'GET','/session'),[200]);accounts.get(label).csrf=ss.csrfToken;assert.equal(ss.user.email,email);}
+ phase='reject legacy auth, unknown/wrong credentials, cross-origin login and provider outage';
+ const loginRoute='/auth/login', wrong=randomBytes(24).toString('base64url');
+ expectStatus(await call('anon','POST','/auth/google/start',{}),[404]);expectStatus(await call('anon','GET','/auth/google/callback'),[404]);expectStatus(await call('anon','POST','/auth/signup',{}),[404]);
+ const beforeOrigin=providerCalls;expectStatus(await call('anon','POST',loginRoute,{email:'owner-a@example.invalid',password:wrong},{origin:'https://other.example','cf-connecting-ip':'192.0.2.20'}),[403]);assert.equal(providerCalls,beforeOrigin);
+ const wrongA=await call('denied-a','POST',loginRoute,{email:'owner-a@example.invalid',password:wrong},{'cf-connecting-ip':'192.0.2.21'});
+ const unknown=await call('denied-unknown','POST',loginRoute,{email:'not-an-account@example.invalid',password:wrong},{'cf-connecting-ip':'192.0.2.22'});
+ const uninvited=await call('denied-invite','POST',loginRoute,{email:'uninvited@example.invalid',password:fixtureAccounts.get('uninvited@example.invalid').password},{'cf-connecting-ip':'192.0.2.23'});
+ for(const [label,result] of [['denied-a',wrongA],['denied-unknown',unknown],['denied-invite',uninvited]]){expectStatus(result,[401]);assert(!accounts.get(label).jar.has('__Host-orchestra-session'));assert.equal(result.body?.error?.code,'SIGN_IN_FAILED');assert.equal(result.body?.error?.message,wrongA.body?.error?.message);}
+ expectStatus(await call('denied-outage','POST',loginRoute,{email:'outage@example.invalid',password:wrong},{'cf-connecting-ip':'192.0.2.24'}),[503]);assert(!accounts.get('denied-outage').jar.has('__Host-orchestra-session'));
+ pass('Legacy auth and signup routes blocked; invalid/uninvited credentials indistinguishable; cross-origin and unavailable provider denied without new sessions.');
+ async function login(label,email){const result=await call(label,'POST',loginRoute,{email,password:fixtureAccounts.get(email).password});assert.deepEqual(expectStatus(result,[200]),{signedIn:true});assert.equal(result.location,null);assert(accounts.get(label).jar.has('__Host-orchestra-session'));const ss=expectStatus(await call(label,'GET','/session'),[200]);accounts.get(label).csrf=ss.csrfToken;assert.equal(ss.user.email,email);}
  phase='two independent workspace owners';await login('a','owner-a@example.invalid');await login('b','owner-b@example.invalid');
- const a=expectStatus(await call('a','GET','/workspaces'),[200]), b=expectStatus(await call('b','GET','/workspaces'),[200]);assert.equal(a.length,1);assert.equal(b.length,1);assert.notEqual(a[0].id,b[0].id);pass('Two synthetic OIDC identities completed real session creation and workspace bootstrap.');
+ const a=expectStatus(await call('a','GET','/workspaces'),[200]), b=expectStatus(await call('b','GET','/workspaces'),[200]);assert.equal(a.length,1);assert.equal(b.length,1);assert.notEqual(a[0].id,b[0].id);pass('Two synthetic email/password identities completed real session creation and workspace bootstrap.');
  const wa='/workspaces/'+a[0].id,wb='/workspaces/'+b[0].id;
  phase='normal project creation and tenant separation';
  const p=expectStatus(await call('a','POST',wa+'/projects',{name:'Roundtrip one',description:'Synthetic fixture'}),[201]);assert(p.id);
@@ -148,13 +159,18 @@ try {
  await login('a','owner-a@example.invalid');const reloaded=expectStatus(await call('a','GET',task),[200]);assert.equal(reloaded.title,edited.title);
  pass('After logout and a new sign-in, the same saved task and title are present.');
  phase='local production browser create and reload';
- const browserTask=await browserRoundtrip({pubOrigin,root,cookie:accounts.get('a').jar.get('__Host-orchestra-session'),projectId:p.id,projectName:p.name});
+ const browserTask=await browserRoundtrip({pubOrigin,root,email:'owner-a@example.invalid',password:fixtureAccounts.get('owner-a@example.invalid').password,projectId:p.id,projectName:p.name});
  assert.equal(expectStatus(await call('a','GET',wa+'/tasks/'+browserTask),[200]).title,'Browser created task');
  assert.equal(expectStatus(await call('a','GET',wa+'/tasks/'+browserTask+'/messages'),[200]).filter(m=>m.content==='A synthetic note via the browser.').length,1,'Expected precisely one persisted browser note.');
- pass('Production browser UI created a new DB-backed task and one message; both survived reload.');
- phase='shared pre-auth limit';
- let limited=false;for(let i=0;i<12;i++){const rr=await call('anon','POST','/auth/google/start',{});if(rr.status===429){limited=true;break;}expectStatus(rr,[200]);}
- assert(limited,'Configured shared login limit not enforced.');pass('Two API instances share the Redis login-start limit across a bounded set of local requests.');
+ pass('Production browser email/password sign-in created a secure session; the UI created a new DB-backed task and one message; both survived reload.');
+ phase='provider subject collision';
+ const ownerFixture=fixtureAccounts.get('owner-a@example.invalid'),ownerSubject=ownerFixture.identity.subject;ownerFixture.identity.subject=randomUUID();
+ try{expectStatus(await call('replacement','POST',loginRoute,{email:'owner-a@example.invalid',password:ownerFixture.password},{'cf-connecting-ip':'192.0.2.25'}),[401]);assert(!accounts.get('replacement').jar.has('__Host-orchestra-session'));}finally{ownerFixture.identity.subject=ownerSubject;}
+ pass('A new provider subject could not inherit the existing member by email alone.');
+ phase='shared pre-auth IP and account limits';
+ let limited=false;for(let i=0;i<12;i++){const before=providerCalls;const rr=await call('anon','POST',loginRoute,{email:'ip-limit-'+i+'@example.invalid',password:wrong},{'cf-connecting-ip':'198.51.100.50'});if(rr.status===429){limited=true;assert.equal(before,providerCalls,'IP limiter must precede provider call.');break;}expectStatus(rr,[401]);}assert(limited,'Configured shared login IP limit not enforced.');
+ limited=false;for(let i=0;i<12;i++){const before=providerCalls;const rr=await call('anon','POST',loginRoute,{email:i%2?'ACCOUNT-LIMIT@EXAMPLE.INVALID':'account-limit@example.invalid',password:wrong},{'cf-connecting-ip':'198.51.100.'+(100+i)});if(rr.status===429){limited=true;assert.equal(before,providerCalls,'Account limiter must precede provider call.');break;}expectStatus(rr,[401]);}assert(limited,'Configured shared normalized account limit not enforced.');
+ pass('Two API instances enforce shared Redis pre-auth IP and normalized account limits before authentication provider calls.');
 
 } catch(e){report.failed={phase,reason:String(e.message).replace(/postgres(?:ql)?:\/\/\S+/gi,'[redacted]').slice(0,300)};console.error('FAIL:',report.failed);process.exitCode=1;}
 finally{

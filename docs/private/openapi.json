@@ -11,12 +11,22 @@
     }
   ],
   "paths": {
-    "/auth/google/start": {
+    "/auth/login": {
       "post": {
         "description": "Gateway authentication still required at origin.",
-        "operationId": "startGoogleSignIn",
+        "operationId": "signInWithEmail",
         "security": [],
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailLogin"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Accepted",
@@ -28,58 +38,13 @@
                     "data"
                   ],
                   "properties": {
-                    "data": {}
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Safe structured error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "error"
-                  ],
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "required": [
-                        "code",
-                        "message",
-                        "requestId"
-                      ],
-                      "properties": {
-                        "code": {
-                          "type": "string"
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "requestId": {
-                          "type": "string"
-                        }
-                      }
+                    "data": {
+                      "$ref": "#/components/schemas/LoginResult"
                     }
                   }
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/auth/google/callback": {
-      "get": {
-        "description": "Gateway authentication still required at origin.",
-        "operationId": "completeGoogleSignIn",
-        "security": [],
-        "parameters": [],
-        "responses": {
-          "303": {
-            "description": "Validated sign-in redirect"
           },
           "default": {
             "description": "Safe structured error",
@@ -3071,6 +3036,41 @@
           "user",
           "csrfToken",
           "theme"
+        ]
+      },
+      "EmailLogin": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "LoginResult": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "signedIn": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "signedIn"
         ]
       }
     },

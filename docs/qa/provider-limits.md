@@ -13,7 +13,7 @@ Primary provider documentation checked 29 December 2026. These are published pla
 
 ## Supabase-specific isolation gate
 
-Use Supabase as hosted PostgreSQL only. This architecture does not depend on the Supabase Auth, Storage, Realtime, REST, or GraphQL APIs. The Google OIDC/session flow stays on Vercel. Do not call a database directly from the browser.
+Use Supabase as hosted PostgreSQL with its separate Auth service for verified email/password login; do not enable the Storage, Realtime, REST or GraphQL Data API for this application. Provider validation and Orchestra sessions stay on Vercel. No Supabase admin key or browser SDK is required. The built-in hosted Auth mail service is restricted to organization team addresses: verify authorized, confirmed test accounts, and require tested operator onboarding and mail recovery before public use ([SMTP limitations](https://supabase.com/docs/guides/auth/auth-smtp)). Do not call a database directly from the browser.
 
 1. Obtain owner authorization for a **new dedicated Orchestra project** within verified free capacity; no shared production project, no paid plan changes. Use a separate database/project per environment. Do not reuse signing keys, credentials, or old employee information.
 2. Before creating tables or privileged functions, disable the project's **Data API** through its [integration settings](https://supabase.com/docs/guides/api/securing-your-api#disable-the-data-api). Do not expose the application schema through a separate enabled API. Verify actual project configuration. Project-wide changes must never be applied to a shared database.

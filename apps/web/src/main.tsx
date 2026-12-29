@@ -1,4 +1,10 @@
-import { StrictMode, useEffect, useState } from "react";
+import {
+  StrictMode,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -46,6 +52,7 @@ function Start({ api }: { api: Api }) {
   });
   const [error, E] = useState(""),
     [busy, B] = useState(false);
+  const submitting = useRef(false);
   useEffect(() => {
     const f = () => {
       cleanDrafts();
@@ -60,29 +67,46 @@ function Start({ api }: { api: Api }) {
     api.setCsrf(sess.data.csrfToken);
     return <Signed api={api} session={sess.data} />;
   }
-  const login = async () => {
+  const login = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting.current) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const email = String(data.get("email") ?? "").trim();
+    const password = String(data.get("password") ?? "");
+    submitting.current = true;
     B(true);
     E("");
     try {
-      const { authorizationUrl } = await api.send<{ authorizationUrl: string }>(
-        "/auth/google/start",
-        { method: "POST", body: {} },
-      );
-      const url = new URL(authorizationUrl, location.origin);
-      if (
-        url.origin !== "https://accounts.google.com" &&
-        !(import.meta.env.DEV && url.origin === location.origin)
-      )
-        throw new Error("Unexpected sign-in provider.");
-      location.assign(url.href);
+      await api.send<{ signedIn: true }>("/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+      // The HttpOnly session cookie is the only authentication credential.
+      // Refetch instead of trusting a login response or redirecting off-site.
+      const refreshed = await sess.refetch();
+      if (!refreshed.data)
+        E("Could not open your workspace. Please try signing in again.");
     } catch (e) {
-      E(friendly(e));
+      // Never display raw provider errors or distinguish unknown accounts.
+      if (e instanceof ApiError && e.status === 429)
+        E("Too many sign-in attempts. Please wait and try again.");
+      else if (e instanceof ApiError && (e.status === 0 || e.status >= 500))
+        E("Sign-in is temporarily unavailable. Please try again later.");
+      else
+        E(
+          "Sign-in failed. Check your email and password, or contact your workspace administrator.",
+        );
+    } finally {
+      const field = form.elements.namedItem("password");
+      if (field instanceof HTMLInputElement) field.value = "";
+      submitting.current = false;
       B(false);
     }
   };
   const signedOut = sess.error instanceof ApiError && sess.error.status === 401;
   return (
-    <main className="welcome">
+    <main className="welcome signin">
       <Logo />
       <section>
         <h1>Your workspace</h1>
@@ -91,12 +115,53 @@ function Start({ api }: { api: Api }) {
         ) : signedOut ? (
           <>
             <p>
-              Sign in with the Google account invited to your workspace. If you
-              arrived by invitation, reopen that link after signing in.
+              Sign in with the email address and password for your invited
+              workspace account.
             </p>
-            <button className="primary" onClick={login} disabled={busy}>
-              {busy ? "Opening Google…" : "Continue with Google"}
-            </button>
+            <form
+              className="signin-form"
+              method="post"
+              onSubmit={login}
+              aria-busy={busy}
+            >
+              <label className="field" htmlFor="signin-email">
+                Email
+                <input
+                  id="signin-email"
+                  name="email"
+                  type="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={254}
+                  required
+                  disabled={busy}
+                />
+              </label>
+              <label className="field" htmlFor="signin-password">
+                Password
+                <input
+                  id="signin-password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  maxLength={1024}
+                  required
+                  disabled={busy}
+                />
+              </label>
+              <button
+                className="primary signin-submit"
+                type="submit"
+                disabled={busy}
+              >
+                {busy ? "Signing in…" : "Sign in"}
+              </button>
+            </form>
+            <p className="signin-help">
+              Access is by invitation only. Need an account or password help?
+              Contact your workspace administrator.
+            </p>
           </>
         ) : (
           <>

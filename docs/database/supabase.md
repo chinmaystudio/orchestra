@@ -1,6 +1,6 @@
 # Dedicated Supabase PostgreSQL: deployment boundary
 
-Use a **new Supabase project dedicated to Orchestra**, independently for staging and production. Supabase is the PostgreSQL provider, not the identity provider: the Vercel API runs verified Google OIDC and browser sessions. The web bundle uses neither a Supabase client nor a database/Data API key. Do not reuse an existing project or start with production employee data.
+Use a **new Supabase project dedicated to Orchestra**, independently for staging and production. Supabase is the PostgreSQL and verified email/password identity provider; the Vercel API validates provider identity and independently stores Orchestra browser sessions. The web bundle uses neither a Supabase client nor a database/Data API key. Do not reuse an existing project or start with production employee data.
 
 ## Before any SQL
 

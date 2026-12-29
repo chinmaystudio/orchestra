@@ -9,4 +9,4 @@ export const Page=z.object({nextCursor:z.string().max(512).nullable()});
 export type ErrorPayload=z.infer<typeof errorPayload>;
 export function workspacePath(workspaceId:string){return API_PREFIX+"/workspaces/"+id.parse(workspaceId);}
 
-export {CreateTask,UpdateTask,Assignment,Comment,StartRun,ReviewRequest,ReviewDecision,Task,Session,routes} from './routes';
+export {CreateTask,UpdateTask,Assignment,Comment,StartRun,ReviewRequest,ReviewDecision,Task,Session,EmailLogin,LoginResult,routes} from './routes';

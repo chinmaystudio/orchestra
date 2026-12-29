@@ -28,6 +28,8 @@ test('production bundle excludes development identities, demo output and credent
     ['private-key marker',/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/],
     ['database URL with credentials', /postgres(?:ql)?:\/\/[^\s/:@]+:[^\s/@]+@/i],
     ['Google OAuth private client secret',/GOCSPX-[A-Za-z0-9_-]{16,}/],
+    ['Supabase server key',/sb_(?:publishable|secret)_[A-Za-z0-9_-]{16,}/],
+    ['Legacy Google sign-in',/Continue with Google|\/auth\/google\/(?:start|callback)/i],
     ['code-host credential marker',/gh[pousr]_[A-Za-z0-9]{24,}/],
   ];
   const files=(await walk(dist)).filter(p=>/\.(?:js|css|html|json|svg)$/.test(p));

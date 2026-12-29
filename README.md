@@ -15,7 +15,7 @@ corepack pnpm --filter @orchestra/web dev
 
 Open [the desktop design demo](http://127.0.0.1:5173/demo/projects/brightdesk?theme=light) or [the mobile task conversation](http://127.0.0.1:5173/demo/tasks/launch-email?theme=dark). These routes use development-only fixtures for design comparison, not real accounts or inference. The normal private app and a production build do not grant access through demo login.
 
-For the real private application, follow [local private setup](docs/local-private.md) or [hosted deployment and operations](docs/deployment.md). Configure dedicated Google OIDC, an empty Orchestra PostgreSQL database, the three scoped runtime roles, shared rate/nonce storage and gateway signing keys; use `PUBLIC_ORIGIN` consistently on both services. The local default is **127.0.0.1:8787** for the Worker and **127.0.0.1:3000** for its upstream. A Vite-only view does not exercise this boundary.
+For the real private application, follow [local private setup](docs/local-private.md) or [hosted deployment and operations](docs/deployment.md). Configure dedicated Supabase email/password Auth with verified users and no public signup, an empty Orchestra PostgreSQL database, the three scoped runtime roles, shared rate/nonce storage and gateway signing keys; use `PUBLIC_ORIGIN` consistently on both services. The local default is **127.0.0.1:8787** for the Worker and **127.0.0.1:3000** for its upstream. A Vite-only view does not exercise this boundary.
 
 ## Repository
 

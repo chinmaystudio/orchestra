@@ -7,7 +7,7 @@ Record the environment, UTC time, reviewer and deployment IDs beside every resul
 - [ ] Empty-database migration and upgrade checks; scoped reader/writer/claimer roles and explicit bootstrap.
 - [ ] Independently stored encrypted backup; timed restoration to a different disposable database verified against counts and primary keys.
 - [ ] Production worker-only ingress and direct Vercel denial from both deployment and preview aliases; no browser or response leaks of secrets.
-- [ ] Google OIDC round-trip, revocation, CSRF, invite handling and passkey escalation verified on real staging origins. Test identity injection disabled.
+- [ ] Verified Supabase email/password round-trip, email confirmation, no public signup, provider/local session revocation, tested mail recovery, CSRF, invite handling and passkey escalation on real staging origins. Test identity injection disabled.
 - [ ] Two synthetic workplaces remain isolated through task listings, file downloads, search, agent tools and background jobs.
 - [ ] Duplicate requests do not duplicate persisted work; concurrent reassignments have one final assignee; stale writes return conflicts.
 - [ ] One real model completion, atomic budget settlement, timeouts and no-overage controls verified. Local and hosted data boundary tested separately.

@@ -5,6 +5,7 @@ import {
   type Purpose,
 } from "@orchestra/contracts/gateway";
 import { withTenant } from "@orchestra/db";
+import { EmailLogin } from "@orchestra/contracts";
 import {
   runOneClaim,
   createConfiguredAdapter,
@@ -13,7 +14,7 @@ import {
 import { waitUntil } from "@vercel/functions";
 import {
   authService,
-  googleProvider,
+  supabasePasswordProvider,
   type Auth,
   type Provider,
 } from "./auth.js";
@@ -33,6 +34,7 @@ import {
   invalid,
   missing,
   ok,
+  readJson,
   safeEq,
   trustedOrigin,
   unavailable,
@@ -112,17 +114,12 @@ export function createApp(d: AppDeps) {
       const rel = path.slice(7);
       const mod = req.method !== "GET" && req.method !== "HEAD";
       if (mod) trustedOrigin(req, d.origin);
-      if (rel === "/auth/google/start" && req.method === "POST") {
-        await d.limits.limit("login", meta.clientIp);
-        return finish(await d.auth.start(req), requestId);
-      }
-      if (rel === "/auth/google/callback" && req.method === "GET") {
-        try {
-          return finish(await d.auth.callback(req), requestId);
-        } catch (e) {
-          await d.limits.limit("callback", meta.clientIp);
-          throw e;
-        }
+      if (rel === "/auth/login" && req.method === "POST") {
+        await d.limits.limit("login", "ip:" + meta.clientIp);
+        const credentials = await readJson(req, EmailLogin);
+        if (Buffer.byteLength(credentials.password, "utf8") > 1024) return invalid();
+        await d.limits.limit("login_account", credentials.email);
+        return finish(await d.auth.login(req, credentials), requestId);
       }
       const sess = await d.auth.getSession(req);
       if (mod && !safeEq(req.headers.get("x-csrf-token") || "", sess.csrfToken))
@@ -242,7 +239,7 @@ export function createConfiguredApp(
     auth: authService(
       authPool,
       publicUrl.origin,
-      override ?? googleProvider(env, publicUrl.origin),
+      override ?? supabasePasswordProvider(env),
     ),
     verify: async (r, purpose) => {
       const verified = await verifyGatewayRequest(r, {

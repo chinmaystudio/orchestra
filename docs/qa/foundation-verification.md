@@ -13,4 +13,4 @@ All results below used the newly isolated Orchestra workspace on Windows, Node 2
 | Public build contents | Three static release checks passed (no private or development fixtures, secret patterns, source maps or external script/style resources). This is not a comprehensive security audit. |
 | Shared API contract | 31 core operations generated into docs/private/openapi.json from shared TypeScript/Zod declarations. Not served on the public site. |
 | Production dependencies | At this checkpoint pnpm audit covered 121 production dependency entries; zero advisories reported by registry. Re-run after lockfile changes. |
-| Hosted/live | No hosted Google OAuth, real provider billing, remote Worker/Vercel interoperability or production backup/restore verified by this foundation check. See final integrated acceptance report for separately executed tests. |
+| Hosted/live | Historical check: no hosted identity provider, real provider billing, remote Worker/Vercel interoperability or production backup/restore verified by this foundation check. See final integrated acceptance report for separately executed tests. |

@@ -33,9 +33,7 @@ function deps(override: Partial<AppDeps> = {}): AppDeps {
     limits: { limit: async () => {} },
     auth: {
       getSession: async () => s,
-      start: async () =>
-        Response.json({ data: { authorizationUrl: "https://issuer.invalid" } }),
-      callback: async () => Response.redirect(origin),
+      login: async () => Response.json({ data: { signedIn: true } }),
       handle: async () => undefined,
     },
     tenant: async () => Response.json({ data: [] }),
@@ -169,7 +167,7 @@ test("trusted public origin required before login initiation", async () => {
   assert.equal(
     (
       await createApp(deps())(
-        req(p + "/auth/google/start", "POST", {
+        req(p + "/auth/login", "POST", {
           origin: "https://spoofed.example",
         }),
       )
@@ -213,8 +211,7 @@ test("reject invalid dates and additional write fields", async () => {
 });
 test("test identity injection cannot be configured for remote/hosted environment", () => {
   const override = {
-    begin: async () => "",
-    exchange: async () => ({ issuer: "", subject: "", email: "", name: "" }),
+    signIn: async () => ({ issuer: "", subject: "", email: "", name: "" }),
   };
   for (const env of [
     { NODE_ENV: "production", PUBLIC_ORIGIN: origin },
@@ -263,4 +260,32 @@ test("plaintext Redis cannot be configured for production or arbitrary host", ()
       }),
     Fault,
   );
+});
+
+test("email login validates shape and throttles both IP and normalized account before the provider", async () => {
+  const keys: string[] = [];
+  const d = deps({ limits: { limit: async (k, principal) => { keys.push(k + ":" + principal); } } });
+  let calls = 0;
+  d.auth.login = async (_, credentials) => {
+    calls++;
+    assert.deepEqual(credentials, { email: "example@example.test", password: "fixture-password" });
+    return Response.json({ data: { signedIn: true } });
+  };
+  const app = createApp(d), headers = { origin, "content-type": "application/json" };
+  for (const credentials of [{ email: "bad", password: "fixture-password" }, { email: s.email, password: "" },
+    { email: s.email, password: "a".repeat(1025) }, { email: s.email, password: "\u00e9".repeat(600) },
+    { email: s.email, password: "fixture-password", role: "owner" }])
+    assert.equal((await app(req(p + "/auth/login", "POST", headers, JSON.stringify(credentials)))).status, 400);
+  assert.equal(calls, 0);
+  keys.length = 0;
+  const r = await app(req(p + "/auth/login", "POST", headers, JSON.stringify({ email: " Example@Example.Test ", password: "fixture-password" })));
+  assert.equal(r.status, 200);
+  assert.deepEqual(keys, ["login:ip:127.0.0.1", "login_account:example@example.test"]);
+  assert.equal(calls, 1);
+  assert.equal(r.headers.get("cache-control"), "private, no-store");
+  d.limits.limit = async (route) => {
+    if (route === "login_account") throw new Fault(429, "RATE_LIMITED", "Try later.");
+  };
+  assert.equal((await app(req(p + "/auth/login", "POST", headers, JSON.stringify({ email: s.email, password: "fixture-password" })))).status, 429);
+  assert.equal(calls, 1);
 });

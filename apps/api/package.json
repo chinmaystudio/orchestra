@@ -17,7 +17,6 @@
     "@orchestra/db": "workspace:*",
     "@orchestra/agents": "workspace:*",
     "@vercel/functions": "4.0.8",
-    "openid-client": "6.9.1",
     "pg": "8.23.1",
     "redis": "6.4.0",
     "@simplewebauthn/server": "14.2.1",

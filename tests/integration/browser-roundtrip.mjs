@@ -12,14 +12,19 @@ export async function makeLocalAssets(root) {
  const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.woff':'font/woff','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.json':'application/json'};
  return {fetch:async req=>{const p=new URL(req.url).pathname;const f=assets.get(p)||(!path.extname(p)&&assets.get('/index.html'));if(!f)return new Response(null,{status:404});return new Response(await readFile(f),{headers:{'content-type':mime[path.extname(f)]||'application/octet-stream'}});}};
 }
-export async function browserRoundtrip({pubOrigin,root,cookie,projectId,projectName}){
+export async function browserRoundtrip({pubOrigin,root,email,password,projectId,projectName}){
  const origin=new URL(pubOrigin);assert.equal(origin.hostname,'127.0.0.1'); const browser=await chromium.launch({channel:process.env.ORCHESTRA_QA_BROWSER==='chrome'?'chrome':undefined,headless:true});
  try{const ctx=await browser.newContext({locale:'en-GB',viewport:{width:1333,height:887},serviceWorkers:'block',reducedMotion:'reduce'});
  await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin.origin?route.continue():route.abort('blockedbyclient'));
- // Use the session returned by our synthetic OIDC flow, not a real profile or login bypass.
- await ctx.addCookies([{name:'__Host-orchestra-session',value:cookie,domain:origin.hostname,path:'/',secure:true,httpOnly:true,sameSite:'Lax'}]);
+ // Exercise the actual built login form through the same-origin signed edge, not cookie injection or local storage.
+ assert(email.endsWith('@example.invalid')&&typeof password==='string'&&password.length>=24);
  const pg=await ctx.newPage();pg.setDefaultTimeout(12000);
- await pg.goto(pubOrigin+'/projects/'+projectId);await expect(pg.getByRole('heading',{name:new RegExp(projectName)})).toBeVisible();
+ await pg.goto(pubOrigin+'/projects/'+projectId);
+ await pg.getByLabel('Email',{exact:true}).fill(email);await pg.getByLabel('Password',{exact:true}).fill(password);
+ const authResponse=pg.waitForResponse(r=>new URL(r.url()).origin===origin.origin&&new URL(r.url()).pathname==='/api/v1/auth/login'&&r.request().method()==='POST');
+ await pg.getByRole('button',{name:'Sign in',exact:true}).click();assert.equal((await authResponse).status(),200);
+ await expect(pg.getByRole('heading',{name:new RegExp(projectName)})).toBeVisible();
+ const c=(await ctx.cookies()).find(x=>x.name==='__Host-orchestra-session');assert(c?.secure&&c?.httpOnly&&c.path==='/'&&c.sameSite==='Lax','Expected an actual secure browser session cookie.');
  await pg.getByRole('button',{name:'New task',exact:true}).click();
  const dialog=pg.getByRole('dialog');await expect(dialog).toBeVisible();
  await dialog.getByLabel('Task title',{exact:true}).fill('Browser created task');

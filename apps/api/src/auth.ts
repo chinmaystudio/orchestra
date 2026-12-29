@@ -1,4 +1,3 @@
-import * as oidc from "openid-client";
 import { z } from "zod";
 import {
   cookie,
@@ -7,7 +6,6 @@ import {
   digest,
   email,
   fail,
-  flow,
   getCookie,
   invalid,
   ok,
@@ -21,85 +19,109 @@ import {
 } from "./common.js";
 import { tx, type DB } from "./stores.js";
 import { passkeys } from "./passkeys.js";
-const google = "https://accounts.google.com",
-  cb = "/api/v1/auth/google/callback";
 const bad = (): never =>
-  fail(401, "SIGN_IN_FAILED", "Sign-in could not be completed. Start again.");
+  fail(401, "SIGN_IN_FAILED", "Sign-in could not be completed. Check your email and password.");
+export type Identity = {
+  issuer: string;
+  subject: string;
+  email: string;
+  name: string;
+};
 export interface Provider {
-  begin(state: string, nonce: string, verifier: string): Promise<string>;
-  exchange(
-    url: URL,
-    state: string,
-    nonce: string,
-    verifier: string,
-  ): Promise<{ issuer: string; subject: string; email: string; name: string }>;
+  signIn(email: string, password: string): Promise<Identity>;
 }
-export function googleProvider(
+
+/** The provider validates the password and authenticates its own access token.
+ *  No provider token, password, or provider error body is exposed to the client.
+ *  The endpoint is derived from the same project ref used for the database.
+ */
+export function supabasePasswordProvider(
   env: NodeJS.ProcessEnv,
-  origin: string,
+  transport: typeof fetch = fetch,
 ): Provider {
-  let config: Promise<oidc.Configuration> | undefined;
-  function get() {
-    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET)
+  const project = env.ORCHESTRA_SUPABASE_PROJECT_REF,
+    key = env.SUPABASE_AUTH_PUBLISHABLE_KEY;
+  if (
+    !project ||
+    !/^[a-z0-9]{20}$/.test(project) ||
+    !key ||
+    !/^sb_publishable_[A-Za-z0-9_-]{20,200}$/.test(key)
+  )
+    return unavailable();
+  const issuer = "https://" + project + ".supabase.co/auth/v1";
+  async function call(path: string, init: RequestInit) {
+    let res: Response;
+    try {
+      res = await transport(issuer + path, {
+        ...init,
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
       return unavailable();
-    if (!config)
-      config = oidc
-        .discovery(
-          new URL(google),
-          env.GOOGLE_CLIENT_ID,
-          env.GOOGLE_CLIENT_SECRET,
-          undefined,
-          { execute: [oidc.enableNonRepudiationChecks], timeout: 5 },
-        )
-        .catch((e) => {
-          config = undefined;
-          throw e;
-        });
-    return config;
+    }
+    if ([400, 401, 403, 422].includes(res.status)) return bad();
+    if (res.status === 429)
+      return fail(429, "RATE_LIMITED", "Too many requests. Try again later.");
+    if (!res.ok) return unavailable();
+    try {
+      return await res.json();
+    } catch {
+      return unavailable();
+    }
   }
   return {
-    async begin(state, nonce, verifier) {
-      return oidc.buildAuthorizationUrl(await get(), {
-        redirect_uri: origin + cb,
-        scope: "openid email profile",
-        response_type: "code",
-        state,
-        nonce,
-        code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-        code_challenge_method: "S256",
-      }).href;
-    },
-    async exchange(url, state, nonce, verifier) {
-      try {
-        const t = await oidc.authorizationCodeGrant(await get(), url, {
-          expectedNonce: nonce,
-          expectedState: state,
-          pkceCodeVerifier: verifier,
-          idTokenExpected: true,
-        });
-        const c = t.claims();
-        if (
-          !c ||
-          c.iss !== google ||
-          typeof c.sub !== "string" ||
-          !c.sub ||
-          c.email_verified !== true ||
-          typeof c.email !== "string"
-        )
-          return bad();
-        const mail = email.parse(c.email);
-        return {
-          issuer: google,
-          subject: c.sub,
-          email: mail,
-          name:
-            typeof c.name === "string"
-              ? c.name.slice(0, 160)
-              : mail.split("@")[0]!,
-        };
-      } catch {
+    async signIn(mail, password) {
+      const tokenResponse = await call("/token?grant_type=password", {
+        method: "POST",
+        headers: { apikey: key, "content-type": "application/json" },
+        body: JSON.stringify({ email: mail, password }),
+      });
+      const received = z
+        .object({
+          access_token: z.string().min(1).max(16000).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
+          token_type: z.string().transform((v) => v.toLowerCase()).pipe(z.literal("bearer")),
+        })
+        .safeParse(tokenResponse);
+      if (!received.success) return bad();
+      // Do not trust browser tokens or a locally decoded JWT. Ask the exact
+      // managed auth issuer to authenticate the newly-issued access token.
+      const profile = await call("/user", {
+        method: "GET",
+        headers: { apikey: key, authorization: "Bearer " + received.data.access_token },
+      });
+      const user = z
+        .object({
+          id: uuid,
+          aud: z.literal("authenticated"),
+          role: z.literal("authenticated"),
+          email,
+          email_confirmed_at: z.string().min(1),
+          is_anonymous: z.boolean().optional(),
+          deleted_at: z.string().nullish(),
+          banned_until: z.string().nullish(),
+          user_metadata: z.object({ display_name: z.unknown().optional(), full_name: z.unknown().optional() }).optional(),
+        })
+        .safeParse(profile);
+      if (
+        !user.success ||
+        user.data.is_anonymous === true ||
+        !!user.data.deleted_at ||
+        (user.data.banned_until != null && (!Number.isFinite(Date.parse(user.data.banned_until)) || Date.parse(user.data.banned_until) > Date.now())) ||
+        user.data.email !== mail ||
+        !Number.isFinite(Date.parse(user.data.email_confirmed_at)) ||
+        Date.parse(user.data.email_confirmed_at) > Date.now() + 300_000
+      )
         return bad();
-      }
+      const display = user.data.user_metadata?.display_name ?? user.data.user_metadata?.full_name;
+      const name = typeof display === "string" ? display.trim().slice(0, 160) : "";
+      return {
+        issuer,
+        subject: user.data.id,
+        email: user.data.email,
+        name: name || mail.split("@")[0]!,
+      };
     },
   };
 }
@@ -125,56 +147,25 @@ export function authService(pool: DB, origin: string, provider: Provider) {
       csrfToken: csrf(raw),
     };
   }
-  async function start(req: Request) {
-    const data = await readJson(req, z.object({}).strict());
-    void data;
-    const state = oidc.randomState(),
-      nonce = oidc.randomNonce(),
-      verifier = oidc.randomPKCECodeVerifier(),
-      browser = token();
-    const url = await provider.begin(state, nonce, verifier);
-    await pool.query(
-      "INSERT INTO oauth_transactions(state_hash,nonce,pkce_verifier,browser_hash,expires_at) VALUES ($1,$2,$3,$4,now()+interval '5 minutes')",
-      [digest(state), nonce, verifier, digest(browser)],
-    );
-    const res = ok({ authorizationUrl: url });
-    res.headers.append("set-cookie", cookie(flow, browser, 300));
-    return res;
-  }
-  async function callback(req: Request) {
-    const u = new URL(req.url),
-      browser = getCookie(req, flow),
-      state = u.searchParams.get("state");
+  async function login(req: Request, credentials: { email: string; password: string }) {
+    const identity = await provider.signIn(credentials.email, credentials.password);
+    // Identity linkage is by issuer/subject, not a potentially recycled email.
     if (
-      !/^[A-Za-z0-9_-]{43}$/.test(browser) ||
-      !state ||
-      state.length > 200 ||
-      !u.searchParams.has("code") ||
-      u.searchParams.getAll("code").length !== 1 ||
-      u.searchParams.getAll("state").length !== 1
-    )
-      return bad();
-    // Consume before exchanging code; two callbacks cannot redeem one transaction.
-    const out = await pool.query(
-      "UPDATE oauth_transactions SET consumed_at=now() WHERE browser_hash=$1 AND state_hash=$2 AND expires_at>now() AND consumed_at IS NULL RETURNING nonce,pkce_verifier",
-      [digest(browser), digest(state)],
-    );
-    const f = out.rows[0];
-    if (!f) return bad();
-    const identity = await provider.exchange(
-      new URL(origin + cb + u.search),
-      state,
-      f.nonce,
-      f.pkce_verifier,
-    );
+      identity.email !== credentials.email ||
+      !uuid.safeParse(identity.subject).success ||
+      !identity.issuer ||
+      !identity.name
+    ) return bad();
     const raw = token();
     await tx(pool, async (c) => {
-      let uid = (
+      const linked = (
         await c.query(
-          "SELECT user_id FROM oauth_identities WHERE issuer=$1 AND subject=$2",
+          "SELECT i.user_id,u.email FROM oauth_identities i JOIN users u ON u.id=i.user_id WHERE i.issuer=$1 AND i.subject=$2",
           [identity.issuer, identity.subject],
         )
-      ).rows[0]?.user_id;
+      ).rows[0];
+      if (linked && linked.email !== identity.email) return bad();
+      let uid = linked?.user_id;
       if (!uid) {
         if (
           !(
@@ -208,11 +199,7 @@ export function authService(pool: DB, origin: string, provider: Provider) {
         [uid, digest(raw), digest(csrf(raw))],
       );
     });
-    const res = new Response(null, {
-      status: 303,
-      headers: { location: origin + "/" },
-    });
-    res.headers.append("set-cookie", cookie(flow, "", 0));
+    const res = ok({ signedIn: true });
     res.headers.append("set-cookie", cookie(sid, raw, 43200));
     return res;
   }
@@ -365,6 +352,6 @@ export function authService(pool: DB, origin: string, provider: Provider) {
     }
     return undefined;
   }
-  return { getSession, start, callback, handle };
+  return { getSession, login, handle };
 }
 export type Auth = ReturnType<typeof authService>;
