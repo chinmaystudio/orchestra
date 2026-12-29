@@ -1,0 +1,36 @@
+name: Verify Orchestra
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: corepack enable && corepack pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/prepublish-scan.mjs candidate
+      - run: corepack pnpm lint
+      - run: corepack pnpm typecheck
+      - run: corepack pnpm test
+      - run: corepack pnpm --filter @orchestra/db test:postgres
+      - run: node --import tsx tests/integration/local-roundtrip.mjs
+      - run: corepack pnpm docs:api
+      - run: git diff --exit-code -- docs/private/openapi.json
+      - run: corepack pnpm build
+      - run: corepack pnpm qa:static
+      - run: corepack pnpm --filter @orchestra/edge bundle
+      - run: corepack pnpm exec playwright install --with-deps chromium
+      - run: corepack pnpm qa:browser
+      - name: Public dependency advisories
+        run: corepack pnpm audit --prod --audit-level high
+# Deliberately no credentials, automatic push, remote migration, or publication.

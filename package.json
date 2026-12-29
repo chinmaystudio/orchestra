@@ -1,0 +1,37 @@
+{
+  "name": "orchestra-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=24.0.0 <25",
+    "pnpm": "10.x"
+  },
+  "scripts": {
+    "dev": "corepack pnpm --filter @orchestra/web dev",
+    "dev:edge": "corepack pnpm --filter @orchestra/edge dev",
+    "dev:api": "corepack pnpm --filter @orchestra/api dev",
+    "build": "corepack pnpm -r --if-present build",
+    "typecheck": "corepack pnpm -r --if-present typecheck",
+    "lint": "eslint apps packages tests scripts --no-error-on-unmatched-pattern",
+    "test": "corepack pnpm -r --if-present test",
+    "qa:static": "node --test tests/release/*.test.mjs",
+    "qa:browser": "playwright test --config=tests/browser/playwright.config.ts",
+    "check": "corepack pnpm lint && corepack pnpm typecheck && corepack pnpm test && corepack pnpm build && corepack pnpm qa:static",
+    "gateway:keygen": "node scripts/generate-gateway-keys.mjs",
+    "edge:dry-run": "corepack pnpm --filter @orchestra/edge run bundle",
+    "docs:api": "tsx scripts/openapi.ts",
+    "db:provider-check": "node scripts/check-supabase-config.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.10.0",
+    "eslint": "10.17.0",
+    "pngjs": "7.0.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.79.0",
+    "vitest": "^4.0.18"
+  }
+}

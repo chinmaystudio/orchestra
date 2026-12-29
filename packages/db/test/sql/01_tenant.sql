@@ -1,0 +1,12 @@
+BEGIN;
+SET LOCAL ROLE orchestra_app;
+DO $$ BEGIN IF EXISTS(SELECT FROM tasks) THEN RAISE EXCEPTION 'Missing context was accepted'; END IF; END $$;
+SELECT set_config('app.workspace_id','10000000-0000-4000-8000-000000000001',true),set_config('app.user_id','20000000-0000-4000-8000-000000000001',true);
+DO $$ BEGIN IF (SELECT count(*) FROM tasks)<>6 OR (SELECT count(*) FROM projects)<>1 THEN RAISE EXCEPTION 'Incorrect workspace isolation'; END IF;
+IF EXISTS(SELECT FROM private_employee_fields) OR has_hr(ctx_workspace()) THEN RAISE EXCEPTION 'HR access is not implicit'; END IF; END $$;
+SELECT set_config('app.workspace_id','10000000-0000-4000-8000-000000000002',true);
+DO $$ BEGIN IF EXISTS(SELECT FROM tasks) OR EXISTS(SELECT FROM projects) OR member_role(ctx_workspace()) IS NOT NULL THEN RAISE EXCEPTION 'Unverified membership';END IF;END $$;
+COMMIT;
+BEGIN;SET LOCAL ROLE orchestra_app;
+DO $$ BEGIN IF ctx_user() IS NOT NULL OR ctx_workspace() IS NOT NULL OR EXISTS(SELECT FROM workspaces) THEN RAISE EXCEPTION 'Pooled context persisted';END IF;END $$;
+ROLLBACK;

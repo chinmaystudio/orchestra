@@ -1,0 +1,44 @@
+{
+  "name": "orchestra-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "observability": {
+    "enabled": false
+  },
+  "env": {
+    "staging": {
+      "name": "orchestra-edge-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "DEPLOYMENT_ENV": "staging"
+      },
+      "triggers": {
+        "crons": [
+          "0 * * * *"
+        ]
+      }
+    },
+    "production": {
+      "name": "orchestra-edge-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "DEPLOYMENT_ENV": "production"
+      },
+      "triggers": {
+        "crons": [
+          "*/30 * * * *"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+# Copy to .dev.vars (ignored). Generate development keys locally and never commit them.
+DEPLOYMENT_ENV=development
+PUBLIC_ORIGIN=http://127.0.0.1:8787
+API_ORIGIN=http://127.0.0.1:3000
+GATEWAY_KEY_ID=
+GATEWAY_PRIVATE_JWK=
+JOBS_KEY_ID=
+JOBS_PRIVATE_JWK=

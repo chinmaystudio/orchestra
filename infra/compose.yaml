@@ -1,0 +1,27 @@
+name: orchestra-local
+services:
+  postgres:
+    image: postgres:17
+    restart: "no"
+    environment:
+      POSTGRES_USER: orchestra_migrator
+      POSTGRES_DB: orchestra_local
+      POSTGRES_PASSWORD: ${ORCHESTRA_LOCAL_PG_PASSWORD:?Set an isolated local database password}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["orchestra_pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U orchestra_migrator -d orchestra_local"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  redis:
+    image: redis:7.4-alpine
+    restart: "no"
+    ports: ["127.0.0.1:56379:6379"]
+    environment:
+      REDIS_PASSWORD: ${ORCHESTRA_LOCAL_REDIS_PASSWORD:?Set an isolated local Redis password}
+    command: ["sh","-c","exec redis-server --protected-mode yes --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes: ["orchestra_redis:/data"]
+volumes:
+  orchestra_pg: {}
+  orchestra_redis: {}

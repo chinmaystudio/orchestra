@@ -1,0 +1,103 @@
+ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON workspaces TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON workspaces TO orchestra_app;
+CREATE POLICY user_read ON workspaces FOR SELECT TO orchestra_app USING (member_role(id) IS NOT NULL);
+GRANT INSERT ON workspaces TO orchestra_app;
+CREATE POLICY user_create ON workspaces FOR INSERT TO orchestra_app WITH CHECK (false);
+GRANT UPDATE ON workspaces TO orchestra_app;
+CREATE POLICY user_update ON workspaces FOR UPDATE TO orchestra_app USING (member_role(id) IN ('owner','admin')) WITH CHECK (member_role(id) IN ('owner','admin'));
+
+ALTER TABLE memberships ENABLE ROW LEVEL SECURITY;
+ALTER TABLE memberships FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON memberships TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON memberships TO orchestra_app;
+CREATE POLICY user_read ON memberships FOR SELECT TO orchestra_app USING (member_role(workspace_id) IS NOT NULL);
+
+ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invitations FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON invitations TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON invitations TO orchestra_app;
+CREATE POLICY user_read ON invitations FOR SELECT TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin'));
+GRANT INSERT ON invitations TO orchestra_app;
+CREATE POLICY user_create ON invitations FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin') AND created_by=ctx_user());
+GRANT UPDATE ON invitations TO orchestra_app;
+CREATE POLICY user_update ON invitations FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin')) WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+
+ALTER TABLE departments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE departments FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON departments TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON departments TO orchestra_app;
+CREATE POLICY user_read ON departments FOR SELECT TO orchestra_app USING (member_role(workspace_id) IS NOT NULL);
+GRANT INSERT ON departments TO orchestra_app;
+CREATE POLICY user_create ON departments FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT UPDATE ON departments TO orchestra_app;
+CREATE POLICY user_update ON departments FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin')) WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+
+ALTER TABLE employees ENABLE ROW LEVEL SECURITY;
+ALTER TABLE employees FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON employees TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON employees TO orchestra_app;
+CREATE POLICY user_read ON employees FOR SELECT TO orchestra_app USING (member_role(workspace_id) IS NOT NULL);
+GRANT INSERT ON employees TO orchestra_app;
+CREATE POLICY user_create ON employees FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT UPDATE ON employees TO orchestra_app;
+CREATE POLICY user_update ON employees FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin')) WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+
+ALTER TABLE employee_department_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE employee_department_history FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON employee_department_history TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON employee_department_history TO orchestra_app;
+CREATE POLICY user_read ON employee_department_history FOR SELECT TO orchestra_app USING (member_role(workspace_id) IS NOT NULL);
+GRANT INSERT ON employee_department_history TO orchestra_app;
+CREATE POLICY user_create ON employee_department_history FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT UPDATE ON employee_department_history TO orchestra_app;
+CREATE POLICY user_update ON employee_department_history FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin')) WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT DELETE ON employee_department_history TO orchestra_app;
+CREATE POLICY user_delete ON employee_department_history FOR DELETE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin'));
+
+ALTER TABLE department_managers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE department_managers FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON department_managers TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON department_managers TO orchestra_app;
+CREATE POLICY user_read ON department_managers FOR SELECT TO orchestra_app USING (member_role(workspace_id) IS NOT NULL);
+GRANT INSERT ON department_managers TO orchestra_app;
+CREATE POLICY user_create ON department_managers FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT UPDATE ON department_managers TO orchestra_app;
+CREATE POLICY user_update ON department_managers FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin')) WITH CHECK (member_role(workspace_id) IN ('owner','admin'));
+GRANT DELETE ON department_managers TO orchestra_app;
+CREATE POLICY user_delete ON department_managers FOR DELETE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin'));
+
+ALTER TABLE private_employee_fields ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private_employee_fields FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON private_employee_fields TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON private_employee_fields TO orchestra_app;
+CREATE POLICY user_read ON private_employee_fields FOR SELECT TO orchestra_app USING (has_hr(workspace_id));
+GRANT INSERT ON private_employee_fields TO orchestra_app;
+CREATE POLICY user_create ON private_employee_fields FOR INSERT TO orchestra_app WITH CHECK (has_hr(workspace_id));
+GRANT UPDATE ON private_employee_fields TO orchestra_app;
+CREATE POLICY user_update ON private_employee_fields FOR UPDATE TO orchestra_app USING (has_hr(workspace_id)) WITH CHECK (has_hr(workspace_id));
+GRANT DELETE ON private_employee_fields TO orchestra_app;
+CREATE POLICY user_delete ON private_employee_fields FOR DELETE TO orchestra_app USING (has_hr(workspace_id));
+
+ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE projects FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON projects TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON projects TO orchestra_app;
+CREATE POLICY user_read ON projects FOR SELECT TO orchestra_app USING (can_read_project(workspace_id,id) OR (member_role(workspace_id) IN ('owner','admin','manager') AND created_by=ctx_user()));
+GRANT INSERT ON projects TO orchestra_app;
+CREATE POLICY user_create ON projects FOR INSERT TO orchestra_app WITH CHECK (member_role(workspace_id) IN ('owner','admin','manager') AND created_by=ctx_user());
+GRANT UPDATE ON projects TO orchestra_app;
+CREATE POLICY user_update ON projects FOR UPDATE TO orchestra_app USING (member_role(workspace_id) IN ('owner','admin','manager') AND can_read_project(workspace_id,id)) WITH CHECK (member_role(workspace_id) IN ('owner','admin','manager') AND can_read_project(workspace_id,id));
+
+ALTER TABLE project_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_members FORCE ROW LEVEL SECURITY;
+CREATE POLICY internal_routine ON project_members TO orchestra_gate USING (true) WITH CHECK(true);
+GRANT SELECT ON project_members TO orchestra_app;
+CREATE POLICY user_read ON project_members FOR SELECT TO orchestra_app USING (can_read_project(workspace_id,project_id));
+GRANT INSERT ON project_members TO orchestra_app;
+CREATE POLICY user_create ON project_members FOR INSERT TO orchestra_app WITH CHECK ((can_read_project(workspace_id,project_id) OR EXISTS(SELECT FROM projects p WHERE p.id=project_members.project_id AND p.workspace_id=project_members.workspace_id AND p.created_by=ctx_user())) AND member_role(workspace_id) IN ('owner','admin','manager'));
+GRANT UPDATE ON project_members TO orchestra_app;
+CREATE POLICY user_update ON project_members FOR UPDATE TO orchestra_app USING ((can_read_project(workspace_id,project_id) OR EXISTS(SELECT FROM projects p WHERE p.id=project_members.project_id AND p.workspace_id=project_members.workspace_id AND p.created_by=ctx_user())) AND member_role(workspace_id) IN ('owner','admin','manager')) WITH CHECK ((can_read_project(workspace_id,project_id) OR EXISTS(SELECT FROM projects p WHERE p.id=project_members.project_id AND p.workspace_id=project_members.workspace_id AND p.created_by=ctx_user())) AND member_role(workspace_id) IN ('owner','admin','manager'));
+GRANT DELETE ON project_members TO orchestra_app;
+CREATE POLICY user_delete ON project_members FOR DELETE TO orchestra_app USING ((can_read_project(workspace_id,project_id) OR EXISTS(SELECT FROM projects p WHERE p.id=project_members.project_id AND p.workspace_id=project_members.workspace_id AND p.created_by=ctx_user())) AND member_role(workspace_id) IN ('owner','admin','manager'));

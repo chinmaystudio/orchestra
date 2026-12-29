@@ -1,0 +1,6 @@
+{
+  // Merge this block only into a configured target environment in apps/edge/wrangler.jsonc.
+  // A wake is intentionally independent from public API traffic. If no signed target,
+  // database role, dedicated AI provider and budget are configured, keep crons empty.
+  "triggers": { "crons": ["0 * * * *"] }
+}

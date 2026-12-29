@@ -1,0 +1,4 @@
+import test from'node:test';import assert from'node:assert/strict';import{readFileSync,readdirSync}from'node:fs';
+const dir=new URL('../migrations/',import.meta.url),files=readdirSync(dir).filter(f=>f.endsWith('.sql')),sql=files.map(f=>readFileSync(new URL(f,dir),'utf8')).join('\n'),barrier=readFileSync(new URL('015_data_api_acl.sql',dir),'utf8');
+test('commit barrier covers every declared app table, view, and routine',()=>{for(const [,n] of sql.matchAll(/CREATE (?:OR REPLACE )?(?:TABLE|VIEW|FUNCTION) (\w+)\s*(?:WITH|\()/gi))assert.ok(barrier.includes("'"+n+"'"),n)});
+test('definer functions pin the lookup path, including temporary schemas last',()=>{const defs=[...sql.matchAll(/SECURITY DEFINER SET search_path\s*=\s*([^\n]+?) AS \$\$/gi)];assert.ok(defs.length>20);for(const entry of defs)assert.equal(entry[1].replaceAll(' ',''),'pg_catalog,public,pg_temp')});
