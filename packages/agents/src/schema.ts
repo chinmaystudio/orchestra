@@ -63,8 +63,9 @@ export interface ModelRequest {messages:{role:"system"|"user";content:string}[];
 export interface ModelResponse {content:string; inputTokens?:number; outputTokens?:number}
 export interface ModelAdapter {readonly provider:AgentConfig["provider"];readonly model:string; generate(request:ModelRequest):Promise<ModelResponse>}
 export type AgentErrorCode = "config"|"denied"|"cancelled"|"lease_expired"|"invalid_input"|"invalid_output"|"budget"|"provider_unavailable"|"provider_rate_limited"|"uncertain_provider"|"storage"|"conflict";
+export const MAX_PROVIDER_RETRY_MS=24*60*60*1000;
 export class AgentError extends Error {
-  constructor(readonly code:AgentErrorCode){super(code);this.name="AgentError"}
+  constructor(readonly code:AgentErrorCode,readonly retryAfterMs?:number){super(code);this.name="AgentError"}
 }
 export interface StepInput {agent:AgentConfig; brief:string; includeSources:boolean; reviewRequired:boolean;proposeAssignments?:boolean}
 export interface StepResult {status:"complete"|"waiting_for_review";versionId:string}

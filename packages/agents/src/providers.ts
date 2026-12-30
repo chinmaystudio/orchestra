@@ -1,4 +1,4 @@
-import { AgentError, OLLAMA_MODEL, WORKERS_MODEL, OPENROUTER_MODEL, isOpenRouterModel, resultJsonSchema } from "./schema.js";
+import { AgentError, OLLAMA_MODEL, WORKERS_MODEL, OPENROUTER_MODEL, isOpenRouterModel, MAX_PROVIDER_RETRY_MS, resultJsonSchema } from "./schema.js";
 import type {ModelAdapter,ModelRequest,ModelResponse} from "./schema.js";
 import { z } from "zod";
 
@@ -7,13 +7,22 @@ const count=z.number().int().nonnegative().max(1_000_000).optional();
 const cfResult=z.object({success:z.literal(true),result:z.object({response:z.union([z.string(),z.record(z.string(),z.unknown())]),usage:z.object({prompt_tokens:count,completion_tokens:count}).optional()})});
 const ollamaResult=z.object({done:z.literal(true),message:z.object({role:z.literal("assistant"),content:z.string()}),prompt_eval_count:count,eval_count:count});
 type FetchLike = typeof globalThis.fetch;
+// A missing or malformed hint never causes an immediate retry. Extremely long
+// delays are represented by a sentinel that prevents automatic retries.
+function rateLimitDelay(header:string|null):number{
+  if(!header)return 30_000;
+  const seconds=/^\d+$/.test(header.trim())?Number(header.trim()):null;
+  const ms=seconds===null?Date.parse(header)-Date.now():seconds*1000;
+  if(!Number.isFinite(ms))return 30_000;
+  return ms>MAX_PROVIDER_RETRY_MS?MAX_PROVIDER_RETRY_MS+1:Math.max(5000,Math.ceil(ms));
+}
 
 async function post(url:URL,headers:Record<string,string>,body:unknown,signal:AbortSignal,fetcher:FetchLike){
   if(signal.aborted) throw new AgentError("cancelled");
   let r:Response;
   try {r=await fetcher(url,{method:"POST",redirect:"error",headers:{"content-type":"application/json",...headers},body:JSON.stringify(body),signal});}
   catch {throw new AgentError("uncertain_provider");}
-  if(!r.ok){await r.body?.cancel().catch(()=>{}); if(r.status===429)throw new AgentError("provider_rate_limited"); if(r.status===402)throw new AgentError("budget"); if(r.status===401||r.status===403||r.status===404)throw new AgentError("config"); if(r.status>=500||r.status===408)throw new AgentError("uncertain_provider"); throw new AgentError("invalid_output");}
+  if(!r.ok){await r.body?.cancel().catch(()=>{}); if(r.status===429)throw new AgentError("provider_rate_limited",rateLimitDelay(r.headers.get("retry-after"))); if(r.status===402)throw new AgentError("budget"); if(r.status===401||r.status===403||r.status===404)throw new AgentError("config"); if(r.status>=500||r.status===408)throw new AgentError("uncertain_provider"); throw new AgentError("invalid_output");}
   if(!r.body || Number(r.headers.get("content-length"))>MAX_BODY){await r.body?.cancel().catch(()=>{});throw new AgentError("invalid_output");}
   const reader=r.body.getReader(), decoder=new TextDecoder("utf-8",{fatal:true});let n=0, text="";
   try {

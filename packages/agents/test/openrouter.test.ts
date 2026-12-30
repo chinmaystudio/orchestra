@@ -36,3 +36,10 @@ test("OpenRouter requires explicit free-only config, respects rate limits and re
     await assert.rejects(a.generate(req),e=>e instanceof AgentError&&e.code===code);
   }
 });
+
+test("OpenRouter honors numeric retry-after and conservative missing hint",async()=>{
+ for(const [headers,expected] of [[{"retry-after":"5"},5000],[{},30000],[{"retry-after":"99999999"},86400001]] as const){
+  const a=createOpenRouterAdapter({token:"test",billingMode:"free-only",fetcher:async()=>new Response(null,{status:429,headers:headers as Record<string,string>})});
+  await assert.rejects(a.generate(req),e=>e instanceof AgentError&&e.code==="provider_rate_limited"&&e.retryAfterMs===expected);
+ }
+});

@@ -4,7 +4,7 @@ import {z} from "zod";
 import {resolveAssignments} from "./proposals.js";
 import {candidateSchema} from "./schema.js";
 import type {Candidate,ResolvedProposal} from "./schema.js";
-import {AgentError,SPECIALISTS,accessSchema,agentSchema,draftSchema,leaseSchema,safeError,sourceListSchema,uuid} from "./schema.js";
+import {AgentError,MAX_PROVIDER_RETRY_MS,SPECIALISTS,accessSchema,agentSchema,draftSchema,leaseSchema,safeError,sourceListSchema,uuid} from "./schema.js";
 import type {Access,AgentConfig,Draft,ExecutionPorts,Lease,ModelAdapter,ModelRequest,Source,StepInput,StepResult,Tool} from "./schema.js";
 const shape=z.object({agent:agentSchema,brief:z.string().trim().min(1).max(10000),includeSources:z.boolean(),reviewRequired:z.boolean(),proposeAssignments:z.boolean().optional()}).strict();
 const graphState=Annotation.Root({phase:Annotation<string>({reducer:(_a,b)=>b,default:()=>"new"})});
@@ -115,8 +115,9 @@ export async function executeStep(options:{lease:Lease;ports:ExecutionPorts;adap
     if(!out.success)throw new AgentError("storage");return out.data;
   }catch(e){
     const err=safeError(e);
-    const disposition=err.code==="cancelled"?"cancelled":err.code==="uncertain_provider"||((err.code==="storage"||err.code==="lease_expired")&&dispatched)?"reconcile":(err.code==="provider_rate_limited"||err.code==="provider_unavailable"||err.code==="storage")&&lease.attemptNo<4?"retry":"dead_letter";
-    await ports.fail(lease,err.code,disposition,disposition==="retry"?Math.min(60_000,2000*(2**(lease.attemptNo-1)))+Math.floor(Math.random()*750):0);
+    const retryHint=err.code==="provider_rate_limited"&&Number.isSafeInteger(err.retryAfterMs)&&err.retryAfterMs!>=0?err.retryAfterMs!:0;
+    const disposition=err.code==="cancelled"?"cancelled":err.code==="uncertain_provider"||((err.code==="storage"||err.code==="lease_expired")&&dispatched)?"reconcile":(err.code==="provider_rate_limited"||err.code==="provider_unavailable"||err.code==="storage")&&lease.attemptNo<4&&retryHint<=MAX_PROVIDER_RETRY_MS?"retry":"dead_letter";
+    await ports.fail(lease,err.code,disposition,disposition==="retry"?Math.max(retryHint,Math.min(60_000,2000*(2**(lease.attemptNo-1))))+Math.floor(Math.random()*750):0);
     throw err;
   }
 }

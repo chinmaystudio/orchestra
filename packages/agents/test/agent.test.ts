@@ -85,3 +85,12 @@ test("Ollama uses fixed local route with JSON schema, no thought content; reject
 test("Sage returns internal policy drafts only; schema does not expose personnel mutations",async()=>{
  const x=rig();x.agent.specialist="hr";x.model.generate=async req=>{assert.match(req.messages[0]!.content,/Never evaluate individuals/);return {content:JSON.stringify({...x.draft,assignRole:"owner"})}};await rejects(x.run(),"invalid_output");assert.equal(x.stats().writes,0);
 });
+
+test("provider retry hints schedule durable retries no earlier than advertised, excessive waits stop",async()=>{
+ const x=rig();x.model.generate=async()=>{throw new AgentError("provider_rate_limited",5000)};
+ let actual=0;x.ports.fail=async(_l,_c,action,d)=>{assert.equal(action,"retry");actual=d};
+ await rejects(x.run(),"provider_rate_limited");assert.ok(actual>=5000&&actual<5750);
+ const y=rig();y.model.generate=async()=>{throw new AgentError("provider_rate_limited",86_400_001)};
+ y.ports.fail=async(_l,_c,action,d)=>{assert.equal(action,"dead_letter");assert.equal(d,0)};
+ await rejects(y.run(),"provider_rate_limited");
+});

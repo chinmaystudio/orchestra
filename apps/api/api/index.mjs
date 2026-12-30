@@ -361,13 +361,16 @@ var draftSchema = z3.object({
   assignmentProposals: z3.array(assignmentProposalSchema).max(8).optional()
 }).strict();
 var resultJsonSchema = z3.toJSONSchema(draftSchema);
+var MAX_PROVIDER_RETRY_MS = 24 * 60 * 60 * 1e3;
 var AgentError = class extends Error {
-  constructor(code) {
+  constructor(code, retryAfterMs) {
     super(code);
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
     this.name = "AgentError";
   }
   code;
+  retryAfterMs;
 };
 var safeError = (e) => {
   if (e instanceof AgentError) return e;
@@ -548,8 +551,9 @@ async function executeStep(options) {
     return out.data;
   } catch (e) {
     const err = safeError(e);
-    const disposition = err.code === "cancelled" ? "cancelled" : err.code === "uncertain_provider" || (err.code === "storage" || err.code === "lease_expired") && dispatched ? "reconcile" : (err.code === "provider_rate_limited" || err.code === "provider_unavailable" || err.code === "storage") && lease.attemptNo < 4 ? "retry" : "dead_letter";
-    await ports.fail(lease, err.code, disposition, disposition === "retry" ? Math.min(6e4, 2e3 * 2 ** (lease.attemptNo - 1)) + Math.floor(Math.random() * 750) : 0);
+    const retryHint = err.code === "provider_rate_limited" && Number.isSafeInteger(err.retryAfterMs) && err.retryAfterMs >= 0 ? err.retryAfterMs : 0;
+    const disposition = err.code === "cancelled" ? "cancelled" : err.code === "uncertain_provider" || (err.code === "storage" || err.code === "lease_expired") && dispatched ? "reconcile" : (err.code === "provider_rate_limited" || err.code === "provider_unavailable" || err.code === "storage") && lease.attemptNo < 4 && retryHint <= MAX_PROVIDER_RETRY_MS ? "retry" : "dead_letter";
+    await ports.fail(lease, err.code, disposition, disposition === "retry" ? Math.max(retryHint, Math.min(6e4, 2e3 * 2 ** (lease.attemptNo - 1))) + Math.floor(Math.random() * 750) : 0);
     throw err;
   }
 }
@@ -560,6 +564,13 @@ var MAX_BODY2 = 128 * 1024;
 var count = z6.number().int().nonnegative().max(1e6).optional();
 var cfResult = z6.object({ success: z6.literal(true), result: z6.object({ response: z6.union([z6.string(), z6.record(z6.string(), z6.unknown())]), usage: z6.object({ prompt_tokens: count, completion_tokens: count }).optional() }) });
 var ollamaResult = z6.object({ done: z6.literal(true), message: z6.object({ role: z6.literal("assistant"), content: z6.string() }), prompt_eval_count: count, eval_count: count });
+function rateLimitDelay(header) {
+  if (!header) return 3e4;
+  const seconds = /^\d+$/.test(header.trim()) ? Number(header.trim()) : null;
+  const ms = seconds === null ? Date.parse(header) - Date.now() : seconds * 1e3;
+  if (!Number.isFinite(ms)) return 3e4;
+  return ms > MAX_PROVIDER_RETRY_MS ? MAX_PROVIDER_RETRY_MS + 1 : Math.max(5e3, Math.ceil(ms));
+}
 async function post(url, headers, body, signal, fetcher) {
   if (signal.aborted) throw new AgentError("cancelled");
   let r;
@@ -571,7 +582,7 @@ async function post(url, headers, body, signal, fetcher) {
   if (!r.ok) {
     await r.body?.cancel().catch(() => {
     });
-    if (r.status === 429) throw new AgentError("provider_rate_limited");
+    if (r.status === 429) throw new AgentError("provider_rate_limited", rateLimitDelay(r.headers.get("retry-after")));
     if (r.status === 402) throw new AgentError("budget");
     if (r.status === 401 || r.status === 403 || r.status === 404) throw new AgentError("config");
     if (r.status >= 500 || r.status === 408) throw new AgentError("uncertain_provider");
