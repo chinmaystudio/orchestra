@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const WORKERS_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 export const OLLAMA_MODEL = "qwen3:8b";
+export const OPENROUTER_MODELS = ["z-ai/glm-5.3:free"] as const;
+export const OPENROUTER_MODEL = OPENROUTER_MODELS[0];
+export function isOpenRouterModel(model:string):boolean{return (OPENROUTER_MODELS as readonly string[]).includes(model);}
 export const tools = ["read_project_context","read_approved_sources","propose_subtasks","write_draft","save_version","request_review"] as const;
 export const toolSchema = z.enum(tools);
 export type Tool = z.infer<typeof toolSchema>;
@@ -25,7 +28,7 @@ export const SPECIALISTS = Object.freeze({
 });
 export const agentSchema = z.object({
   id:uuid, versionId: uuid, specialist:specialistSchema, name:z.string().min(1).max(100),
-  instructions:z.string().max(2000), provider:z.enum(["workers-ai","ollama"]),
+  instructions:z.string().max(2000), provider:z.enum(["workers-ai","ollama","openrouter"]),
   model:z.string().min(1).max(150), maxOutputTokens:z.number().int().min(32).max(2048)
 }).strict();
 export type AgentConfig = z.infer<typeof agentSchema>;

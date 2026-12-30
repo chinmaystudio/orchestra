@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import {resolveAssignments,proposedHandoffs} from "./proposals.js";
 import type {Candidate} from "./schema.js";
 import {z} from "zod";
-import {AgentError,accessSchema,leaseSchema,tools,uuid,WORKERS_MODEL,OLLAMA_MODEL,safeError} from "./schema.js";
+import {AgentError,accessSchema,leaseSchema,tools,uuid,WORKERS_MODEL,OLLAMA_MODEL,isOpenRouterModel,safeError} from "./schema.js";
 import type {Access,Lease,ExecutionPorts,StepInput,Source,StepResult,Tool,ModelAdapter,AgentConfig} from "./schema.js";
 import {assertPermission,executeStep,sourceWitness} from "./execute.js";
 
@@ -49,8 +49,8 @@ function snapshot(s:Row):Access{
 function cfg(s:Row):AgentConfig{
   // Specialist designation uses the server-controlled agent version purpose mapping; custom names do not elevate permissions.
   const name=String(s.agent_name), predefined:Record<string,AgentConfig["specialist"]>={"Mira AI":"marketing","Atlas AI":"research","Ellis AI":"public_relations","Sage AI":"hr","Echo AI":"social_media"};
-  const model=String(s.model);if(model!==WORKERS_MODEL&&model!==OLLAMA_MODEL)throw new AgentError("config");
-  return {id:String(s.agent_id),versionId:String(s.agent_version_id),specialist:predefined[name]??"custom",name,instructions:String(s.instructions),provider:model===OLLAMA_MODEL?"ollama":"workers-ai",model,maxOutputTokens:1200};
+  const model=String(s.model);if(model!==WORKERS_MODEL&&model!==OLLAMA_MODEL&&!isOpenRouterModel(model))throw new AgentError("config");
+  return {id:String(s.agent_id),versionId:String(s.agent_version_id),specialist:predefined[name]??"custom",name,instructions:String(s.instructions),provider:model===OLLAMA_MODEL?"ollama":isOpenRouterModel(model)?"openrouter":"workers-ai",model,maxOutputTokens:1200};
 }
 const fence=(q:AgentSql,l:Lease)=>q.query("select assert_job_lease($1::uuid,$2::bigint)",[l.jobId,l.fence]);
 function needReview(s:Row){return s.approval_policy!=="internal_handoff"||s.requires_review!==false||s.has_next!==true}

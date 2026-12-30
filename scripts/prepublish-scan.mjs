@@ -10,7 +10,7 @@ const rules=[
  ['Private key block',/-----BEGIN (?:RSA |EC |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY-----/],
  ['GitHub credential',/\b(?:gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{25,})\b/],
  ['Google OAuth credential',/\bGOCSPX-[a-zA-Z0-9_-]{20,}/],
- ['Provider key or secret',/\b(?:sb_publishable_|sb_secret_|sbp_|sk-proj-|sk-live-|xox[baprs]-)[A-Za-z0-9_-]{25,}/],
+ ['Provider key or secret',/\b(?:sb_publishable_|sb_secret_|sbp_|sk-proj-|sk-live-|sk-or-v1-|xox[baprs]-)[A-Za-z0-9_-]{25,}/],
  ['AWS credential',/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
  ['Private JWK',/["']d["']\s*:\s*["'][A-Za-z0-9_-]{28,}["']/],
  ['Embedded session/JWT',/\beyJ[A-Za-z0-9_-]{14,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}\b/]

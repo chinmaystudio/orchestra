@@ -242,6 +242,7 @@ export async function directory(req: Request, parts: string[], x: Ctx) {
         model: z.enum([
           "@cf/mistralai/mistral-small-3.1-24b-instruct",
           "qwen3:8b",
+          "z-ai/glm-5.3:free",
         ]),
         tools: z
           .array(
@@ -299,6 +300,7 @@ export async function directory(req: Request, parts: string[], x: Ctx) {
         model: z.enum([
           "@cf/mistralai/mistral-small-3.1-24b-instruct",
           "qwen3:8b",
+          "z-ai/glm-5.3:free",
         ]),
         dailyTokenLimit: z.number().int().min(0).max(100000),
         tools: z

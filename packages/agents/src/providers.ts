@@ -1,4 +1,4 @@
-import { AgentError, OLLAMA_MODEL, WORKERS_MODEL, resultJsonSchema } from "./schema.js";
+import { AgentError, OLLAMA_MODEL, WORKERS_MODEL, OPENROUTER_MODEL, isOpenRouterModel, resultJsonSchema } from "./schema.js";
 import type {ModelAdapter,ModelRequest,ModelResponse} from "./schema.js";
 import { z } from "zod";
 
@@ -13,7 +13,7 @@ async function post(url:URL,headers:Record<string,string>,body:unknown,signal:Ab
   let r:Response;
   try {r=await fetcher(url,{method:"POST",redirect:"error",headers:{"content-type":"application/json",...headers},body:JSON.stringify(body),signal});}
   catch {throw new AgentError("uncertain_provider");}
-  if(!r.ok){await r.body?.cancel().catch(()=>{}); if(r.status===429)throw new AgentError("provider_rate_limited"); if(r.status===401||r.status===403||r.status===404)throw new AgentError("config"); if(r.status>=500||r.status===408)throw new AgentError("uncertain_provider"); throw new AgentError("invalid_output");}
+  if(!r.ok){await r.body?.cancel().catch(()=>{}); if(r.status===429)throw new AgentError("provider_rate_limited"); if(r.status===402)throw new AgentError("budget"); if(r.status===401||r.status===403||r.status===404)throw new AgentError("config"); if(r.status>=500||r.status===408)throw new AgentError("uncertain_provider"); throw new AgentError("invalid_output");}
   if(!r.body || Number(r.headers.get("content-length"))>MAX_BODY){await r.body?.cancel().catch(()=>{});throw new AgentError("invalid_output");}
   const reader=r.body.getReader(), decoder=new TextDecoder("utf-8",{fatal:true});let n=0, text="";
   try {
@@ -33,6 +33,32 @@ export function createWorkersAIAdapter(opts:{accountId:string;token:string;model
     const wire=await post(endpoint,{authorization:"Bearer "+opts.token},{messages:req.messages,max_tokens:req.maxOutputTokens,stream:false,temperature:0.2,guided_json:resultJsonSchema},req.signal,opts.fetcher??fetch);
     const result=cfResult.safeParse(wire);if(!result.success)throw new AgentError("invalid_output");
     const v=result.data.result;return {content:typeof v.response==="string"?v.response:JSON.stringify(v.response),inputTokens:v.usage?.prompt_tokens,outputTokens:v.usage?.completion_tokens};
+  }};
+}
+/** Pinned free models only. No external tools, plugins, paid fallbacks or unpriced results. */
+export function createOpenRouterAdapter(opts:{token:string;model?:string;billingMode:"free-only";fetcher?:FetchLike}):ModelAdapter {
+  const model=opts.model??OPENROUTER_MODEL;
+  if(opts.billingMode!=="free-only"||!isOpenRouterModel(model)||!opts.token||/[\s]/.test(opts.token))throw new AgentError("config");
+  const endpoint=new URL("https://openrouter.ai/api/v1/chat/completions");
+  const meter=z.number().int().nonnegative().max(1_000_000);
+  const resultSchema=z.object({
+    model:z.literal(model),error:z.undefined().optional(),
+    choices:z.array(z.object({finish_reason:z.literal("stop"),error:z.undefined().optional(),message:z.object({
+      role:z.literal("assistant"),content:z.string().min(1),tool_calls:z.array(z.unknown()).max(0).optional()
+    })})).length(1),
+    usage:z.object({prompt_tokens:meter,completion_tokens:meter,cost:z.literal(0)})
+  });
+  return {provider:"openrouter",model,async generate(req:ModelRequest):Promise<ModelResponse>{
+    const wire=await post(endpoint,{authorization:"Bearer "+opts.token},{
+      model,messages:req.messages,max_tokens:req.maxOutputTokens,stream:false,n:1,temperature:0.2,
+      provider:{allow_fallbacks:false,require_parameters:true,data_collection:"deny",zdr:true,max_price:{prompt:0,completion:0,request:0,image:0}},
+      plugins:[],
+      response_format:{type:"json_object"},reasoning:{effort:"low",exclude:true}
+    },req.signal,opts.fetcher??fetch);
+    const result=resultSchema.safeParse(wire);
+    if(!result.success)throw new AgentError("invalid_output");
+    const {choices,usage}=result.data;
+    return {content:choices[0]!.message.content,inputTokens:usage.prompt_tokens,outputTokens:usage.completion_tokens};
   }};
 }
 export function createOllamaAdapter(opts:{mode:"local"|"private-gateway";gatewayOrigin?:string;gatewayToken?:string;allowedGatewayHosts?:readonly string[];model?:string;allowedModels?:readonly string[];fetcher?:FetchLike}):ModelAdapter {

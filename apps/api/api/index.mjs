@@ -280,6 +280,11 @@ var Page = z2.object({ nextCursor: z2.string().max(512).nullable() });
 import { z as z3 } from "zod";
 var WORKERS_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 var OLLAMA_MODEL = "qwen3:8b";
+var OPENROUTER_MODELS = ["z-ai/glm-5.3:free"];
+var OPENROUTER_MODEL = OPENROUTER_MODELS[0];
+function isOpenRouterModel(model) {
+  return OPENROUTER_MODELS.includes(model);
+}
 var tools = ["read_project_context", "read_approved_sources", "propose_subtasks", "write_draft", "save_version", "request_review"];
 var toolSchema = z3.enum(tools);
 var grantSchema = z3.array(toolSchema).max(tools.length);
@@ -312,7 +317,7 @@ var agentSchema = z3.object({
   specialist: specialistSchema,
   name: z3.string().min(1).max(100),
   instructions: z3.string().max(2e3),
-  provider: z3.enum(["workers-ai", "ollama"]),
+  provider: z3.enum(["workers-ai", "ollama", "openrouter"]),
   model: z3.string().min(1).max(150),
   maxOutputTokens: z3.number().int().min(32).max(2048)
 }).strict();
@@ -567,6 +572,7 @@ async function post(url, headers, body, signal, fetcher) {
     await r.body?.cancel().catch(() => {
     });
     if (r.status === 429) throw new AgentError("provider_rate_limited");
+    if (r.status === 402) throw new AgentError("budget");
     if (r.status === 401 || r.status === 403 || r.status === 404) throw new AgentError("config");
     if (r.status >= 500 || r.status === 408) throw new AgentError("uncertain_provider");
     throw new AgentError("invalid_output");
@@ -614,6 +620,40 @@ function createWorkersAIAdapter(opts) {
     return { content: typeof v.response === "string" ? v.response : JSON.stringify(v.response), inputTokens: v.usage?.prompt_tokens, outputTokens: v.usage?.completion_tokens };
   } };
 }
+function createOpenRouterAdapter(opts) {
+  const model = opts.model ?? OPENROUTER_MODEL;
+  if (opts.billingMode !== "free-only" || !isOpenRouterModel(model) || !opts.token || /[\s]/.test(opts.token)) throw new AgentError("config");
+  const endpoint = new URL("https://openrouter.ai/api/v1/chat/completions");
+  const meter = z6.number().int().nonnegative().max(1e6);
+  const resultSchema = z6.object({
+    model: z6.literal(model),
+    error: z6.undefined().optional(),
+    choices: z6.array(z6.object({ finish_reason: z6.literal("stop"), error: z6.undefined().optional(), message: z6.object({
+      role: z6.literal("assistant"),
+      content: z6.string().min(1),
+      tool_calls: z6.array(z6.unknown()).max(0).optional()
+    }) })).length(1),
+    usage: z6.object({ prompt_tokens: meter, completion_tokens: meter, cost: z6.literal(0) })
+  });
+  return { provider: "openrouter", model, async generate(req) {
+    const wire = await post(endpoint, { authorization: "Bearer " + opts.token }, {
+      model,
+      messages: req.messages,
+      max_tokens: req.maxOutputTokens,
+      stream: false,
+      n: 1,
+      temperature: 0.2,
+      provider: { allow_fallbacks: false, require_parameters: true, data_collection: "deny", zdr: true, max_price: { prompt: 0, completion: 0, request: 0, image: 0 } },
+      plugins: [],
+      response_format: { type: "json_object" },
+      reasoning: { effort: "low", exclude: true }
+    }, req.signal, opts.fetcher ?? fetch);
+    const result = resultSchema.safeParse(wire);
+    if (!result.success) throw new AgentError("invalid_output");
+    const { choices, usage } = result.data;
+    return { content: choices[0].message.content, inputTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens };
+  } };
+}
 function createOllamaAdapter(opts) {
   const model = opts.model ?? OLLAMA_MODEL;
   permitted(model, opts.allowedModels ?? [OLLAMA_MODEL], /^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$/);
@@ -648,6 +688,9 @@ var workflowStepSchema = z7.object({ id: uuid4, agentVersionId: uuid4, specialis
 
 // packages/agents/src/config.ts
 function createConfiguredAdapter(model, env = process.env) {
+  if (env.ORCHESTRA_MODEL_PROVIDER === "openrouter" && isOpenRouterModel(model) && env.ORCHESTRA_OPENROUTER_BILLING_MODE === "free-only") {
+    return createOpenRouterAdapter({ token: env.ORCHESTRA_OPENROUTER_API_KEY ?? "", model, billingMode: "free-only" });
+  }
   if (env.ORCHESTRA_MODEL_PROVIDER === "workers-ai" && model === WORKERS_MODEL && env.ORCHESTRA_CF_BILLING_MODE === "free-account") {
     return createWorkersAIAdapter({ accountId: env.ORCHESTRA_CF_ACCOUNT_ID ?? "", token: env.ORCHESTRA_CF_AI_TOKEN ?? "", model, billingMode: "free-account" });
   }
@@ -727,8 +770,8 @@ function snapshot(s) {
 function cfg(s) {
   const name = String(s.agent_name), predefined = { "Mira AI": "marketing", "Atlas AI": "research", "Ellis AI": "public_relations", "Sage AI": "hr", "Echo AI": "social_media" };
   const model = String(s.model);
-  if (model !== WORKERS_MODEL && model !== OLLAMA_MODEL) throw new AgentError("config");
-  return { id: String(s.agent_id), versionId: String(s.agent_version_id), specialist: predefined[name] ?? "custom", name, instructions: String(s.instructions), provider: model === OLLAMA_MODEL ? "ollama" : "workers-ai", model, maxOutputTokens: 1200 };
+  if (model !== WORKERS_MODEL && model !== OLLAMA_MODEL && !isOpenRouterModel(model)) throw new AgentError("config");
+  return { id: String(s.agent_id), versionId: String(s.agent_version_id), specialist: predefined[name] ?? "custom", name, instructions: String(s.instructions), provider: model === OLLAMA_MODEL ? "ollama" : isOpenRouterModel(model) ? "openrouter" : "workers-ai", model, maxOutputTokens: 1200 };
 }
 var fence = (q, l) => q.query("select assert_job_lease($1::uuid,$2::bigint)", [l.jobId, l.fence]);
 function needReview(s) {
@@ -1957,7 +2000,8 @@ async function directory(req, parts, x) {
         instructions: z13.string().min(1).max(2e3),
         model: z13.enum([
           "@cf/mistralai/mistral-small-3.1-24b-instruct",
-          "qwen3:8b"
+          "qwen3:8b",
+          "z-ai/glm-5.3:free"
         ]),
         tools: z13.array(
           z13.enum([
@@ -2007,7 +2051,8 @@ async function directory(req, parts, x) {
         instructions: z13.string().trim().min(1).max(2e3),
         model: z13.enum([
           "@cf/mistralai/mistral-small-3.1-24b-instruct",
-          "qwen3:8b"
+          "qwen3:8b",
+          "z-ai/glm-5.3:free"
         ]),
         dailyTokenLimit: z13.number().int().min(0).max(1e5),
         tools: z13.array(

@@ -363,10 +363,11 @@ function RecordEditor({
                       <textarea name="instructions" required maxLength={2000} />
                     </Field>
                     <Field label="Inference model">
-                      <select name="model">
+                      <select name="model" defaultValue="z-ai/glm-5.3:free">
                         <option value="qwen3:8b">
                           Qwen3 8B · local Ollama
                         </option>
+                        <option value="z-ai/glm-5.3:free">GLM 5.3 (OpenRouter free)</option>
                         <option value="@cf/mistralai/mistral-small-3.1-24b-instruct">
                           Mistral Small · Workers AI
                         </option>
